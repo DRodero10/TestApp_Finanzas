@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 4;
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -116,7 +116,82 @@ function migrate(d) {
     d.categories.gasto = base.categories.gasto.concat(d.categories.gasto.filter(c => !known.has(c.id)));
   }
   d.version = SCHEMA;
-  return d;
+  return sanitize(d, base);
+}
+
+/* --------- Validación ---------
+   Todo lo que entra en la app (lo guardado y, sobre todo, una copia importada) pasa por aquí: solo se conservan
+   campos con el formato esperado, así que un archivo manipulado no puede colar HTML ni código en la pantalla. */
+
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const MAX_AMOUNT = 1e11; // mil millones de euros, en céntimos
+const cleanText = (v, max) => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
+const cleanAmount = v => { const n = Math.round(Number(v)); return n > 0 && n <= MAX_AMOUNT ? n : null; };
+const cleanDate = v => (typeof v === 'string' && DATE_RE.test(v) ? v : null);
+
+function cleanCategories(list, fallback) {
+  if (!Array.isArray(list)) return fallback;
+  const seen = new Set(), out = [];
+  for (const c of list) {
+    if (!c || !ID_RE.test(c.id) || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const cat = { id: c.id, name: cleanText(c.name, 40) || c.id };
+    if (Array.isArray(c.subs)) cat.subs = c.subs.filter(x => x && ID_RE.test(x.id)).map(x => ({ id: x.id, name: cleanText(x.name, 40) || x.id }));
+    out.push(cat);
+  }
+  return out.length ? out : fallback;
+}
+
+/** Movimiento con id, cantidad, fecha y nota válidos, más los campos de `extra` ({campo: valores permitidos}). */
+function cleanEntry(m, extra) {
+  if (!m || typeof m !== 'object' || !ID_RE.test(m.id)) return null;
+  const amount = cleanAmount(m.amount), date = cleanDate(m.date);
+  if (!amount || !date) return null;
+  const out = { id: m.id, amount, date, note: cleanText(m.note, 80), created: Number(m.created) || 0 };
+  for (const [k, allowed] of Object.entries(extra)) {
+    if (m[k] === undefined) continue;
+    if (!allowed.includes(m[k])) return null;
+    out[k] = m[k];
+  }
+  return out;
+}
+
+function cleanFund(f, kinds, srcs) {
+  const start = Number(f && f.start), startDate = cleanDate(f && f.startDate);
+  const ok = f && f.start != null && Number.isInteger(start) && Math.abs(start) <= MAX_AMOUNT && startDate;
+  return {
+    start: ok ? start : null,
+    startDate: ok ? startDate : null,
+    movements: (Array.isArray(f && f.movements) ? f.movements : []).map(m => cleanEntry(m, { kind: kinds, src: srcs })).filter(Boolean),
+  };
+}
+
+function sanitize(d, base) {
+  const cats = {
+    gasto: cleanCategories(d.categories && d.categories.gasto, base.categories.gasto),
+    ingreso: cleanCategories(d.categories && d.categories.ingreso, base.categories.ingreso),
+  };
+  const ids = type => cats[type].map(c => c.id);
+  const subs = cats.gasto.concat(cats.ingreso).flatMap(c => (c.subs || []).map(s => s.id));
+  const movements = d.movements.map(m => cleanEntry(m, { type: ['gasto', 'ingreso'], category: ids('gasto').concat(ids('ingreso')), sub: subs }))
+    .filter(m => m && m.type && m.category && ids(m.type).includes(m.category));
+  const budgets = {};
+  for (const id of ids('gasto')) { const v = cleanAmount(d.budgets && d.budgets[id]); if (v) budgets[id] = v; }
+  const cut = Number(d.settings && d.settings.payCutoff);
+  return {
+    version: SCHEMA,
+    categories: cats,
+    movements,
+    car: cleanFund(d.car, Object.keys(CAR_KINDS), Object.keys(SOURCES.aportacion)),
+    savings: cleanFund(d.savings, Object.keys(SAV_KINDS), Object.keys(SOURCES.deposito)),
+    budgets,
+    settings: {
+      monthMode: d.settings && d.settings.monthMode === 'nomina' ? 'nomina' : 'calendario',
+      payCutoff: Number.isInteger(cut) && cut >= 1 && cut <= 31 ? cut : defaults().settings.payCutoff,
+    },
+    lastExport: cleanDate(d.lastExport),
+  };
 }
 
 const store = {
@@ -366,7 +441,7 @@ function donut(items, total) {
       : arcPath(C, R, r, a, a + ang);
     a += ang;
     const dim = ui.filterCat && ui.filterCat !== it.id ? ' class="dim"' : '';
-    return `<path${dim} d="${d}" fill="${it.color}" fill-rule="evenodd" stroke="var(--card)" stroke-width="2" data-act="filter" data-id="${it.id}"/>`;
+    return `<path${dim} d="${d}" fill="${it.color}" fill-rule="evenodd" stroke="var(--card)" stroke-width="2" data-act="filter" data-id="${esc(it.id)}"/>`;
   }).join('');
   return `<svg class="donut" viewBox="0 0 140 140">${segs}
     <text class="dc-v" x="${C}" y="${C + 3}">${axisEurFull(total)} €</text>
@@ -395,7 +470,7 @@ const empty = t => `<p class="empty">${t}</p>`;
 
 function rowMov(m) {
   if (m.sav) {
-    return `<button class="row" data-act="editsav" data-id="${m.id}">
+    return `<button class="row" data-act="editsav" data-id="${esc(m.id)}">
       <i style="background:var(--accent)"></i>
       <div class="rt"><div class="rn">Pasado a ahorros</div>
         <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
@@ -404,7 +479,7 @@ function rowMov(m) {
   const inc = m.type === 'ingreso';
   const info = catInfo(m.type, m.category), sub = m.sub ? subName(m.type, m.category, m.sub) : '';
   const name = (inc ? 'Ingreso · ' : '') + info.name + (sub ? ' · ' + sub : '');
-  return `<button class="row" data-act="${m.car ? 'editcar' : 'edit'}" data-id="${m.id}">
+  return `<button class="row" data-act="${m.car ? 'editcar' : 'edit'}" data-id="${esc(m.id)}">
     <i style="background:${info.color}"></i>
     <div class="rt"><div class="rn">${esc(name)}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
@@ -414,7 +489,7 @@ function rowMov(m) {
 function rowCar(m) {
   const k = CAR_KINDS[m.kind];
   const from = m.kind === 'aportacion' ? ' · ' + SOURCES.aportacion[carSrc(m)].name.toLowerCase() : '';
-  return `<button class="row" data-act="editcar" data-id="${m.id}">
+  return `<button class="row" data-act="editcar" data-id="${esc(m.id)}">
     <i style="background:${m.kind === 'gasolina' ? PALETTE[2] : 'var(--pos)'}"></i>
     <div class="rt"><div class="rn">${k.icon} ${k.name}${from}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
@@ -425,7 +500,7 @@ function rowSav(m) {
   const k = SAV_KINDS[m.kind];
   const name = m.carLink ? 'Pasado a la hucha del coche' : k.sign < 0 ? 'Sacado de ahorros'
     : savSrc(m) === 'nomina' ? 'Metido desde la nómina' : 'Metido en ahorros';
-  return `<button class="row" data-act="${m.carLink ? 'editcar' : 'editsav'}" data-id="${m.id}">
+  return `<button class="row" data-act="${m.carLink ? 'editcar' : 'editsav'}" data-id="${esc(m.id)}">
     <i style="background:${k.sign > 0 ? 'var(--pos)' : 'var(--accent)'}"></i>
     <div class="rt"><div class="rn">${name}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
@@ -468,14 +543,14 @@ function viewMonth() {
   ${tS ? `<p class="note">Has pasado ${eur(tS)} a ahorros este mes. Ya está restado de lo que te queda y sumado a tu cuenta de ahorros.</p>` : ''}
   <section class="card"><h2>Gastos por categoría</h2>
     ${cats.length ? `${donut(cats, tE)}<div class="legend">${cats.map(c => `
-      <button class="leg ${ui.filterCat === c.id ? 'on' : ''}" data-act="filter" data-id="${c.id}">
+      <button class="leg ${ui.filterCat === c.id ? 'on' : ''}" data-act="filter" data-id="${esc(c.id)}">
         <i style="background:${c.color}"></i><span>${esc(c.name)}</span><span class="lv">${eur(c.value)}</span><span class="lp">${pct(c.value, tE)}</span>
       </button>`).join('')}</div><p class="hint">Toca una categoría para ver solo sus movimientos.</p>`
       : empty('Aún no hay gastos este mes.')}
   </section>
   ${budgets ? `<section class="card"><h2>Presupuestos</h2>${budgets}</section>` : ''}
   <section class="card"><h2>Movimientos${ui.filterCat ? ' · ' + esc(catInfo('gasto', ui.filterCat).name)
-    + ` <button class="link" data-act="filter" data-id="${ui.filterCat}">Ver todos</button>` : ''}</h2>
+    + ` <button class="link" data-act="filter" data-id="${esc(ui.filterCat)}">Ver todos</button>` : ''}</h2>
     ${breakdown}${list.length ? `<div class="list">${list.map(rowMov).join('')}</div>` : empty('Pulsa + para apuntar tu primer movimiento.')}
   </section>`;
 }
@@ -512,7 +587,7 @@ function viewYear() {
     <p class="hint">Por debajo de 0, ese mes gastaste más de lo que ingresaste.</p>
   </section>
   <section class="card"><h2>Comparar una categoría</h2>
-    <div class="chips">${catList('gasto').map(c => `<button class="chip ${c.id === cat ? 'on' : ''}" data-act="ycat" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="chips">${catList('gasto').map(c => `<button class="chip ${c.id === cat ? 'on' : ''}" data-act="ycat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
     ${barChart({
       labels, series: [{ name: ci.name, color: ci.color, values: catVals }], height: 130,
       tip: i => `${MESES[i]}\n${ci.name}: ${eur(catVals[i])}`,
@@ -615,17 +690,17 @@ function viewSettings() {
   return `<h1 class="title">Ajustes</h1>
   <section class="card"><h2>Presupuesto mensual por categoría</h2>
     ${catList('gasto').map(c => `<label class="set-row"><i style="background:${catInfo('gasto', c.id).color}"></i><span>${esc(c.name)}</span>
-      <input data-budget="${c.id}" inputmode="decimal" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
+      <input data-budget="${esc(c.id)}" inputmode="decimal" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
     <p class="hint">Déjalo vacío si no quieres límite. Se guarda al salir del campo.</p>
   </section>
   ${S.car.start != null ? `<section class="card"><h2>Hucha del coche</h2>
     <label class="field"><span>Saldo inicial</span><input data-carstart inputmode="decimal" value="${amountText(S.car.start)}"></label>
-    <label class="field"><span>A fecha de</span><input data-carstartdate type="date" value="${S.car.startDate}"></label>
+    <label class="field"><span>A fecha de</span><input data-carstartdate type="date" value="${esc(S.car.startDate)}"></label>
     <p class="hint" style="margin:0">Usa esto si el saldo de la app no cuadra con el del banco.</p>
   </section>` : ''}
   ${S.savings.start != null ? `<section class="card"><h2>Ahorros</h2>
     <label class="field"><span>Saldo inicial</span><input data-savstart inputmode="decimal" value="${amountText(S.savings.start)}"></label>
-    <label class="field"><span>A fecha de</span><input data-savstartdate type="date" value="${S.savings.startDate}"></label>
+    <label class="field"><span>A fecha de</span><input data-savstartdate type="date" value="${esc(S.savings.startDate)}"></label>
     <p class="hint" style="margin:0">Usa esto si el saldo de la app no cuadra con el del banco.</p>
   </section>` : ''}
   <section class="card"><h2>Cómo se cuentan los meses</h2>
@@ -633,7 +708,7 @@ function viewSettings() {
       `<button data-act="monthmode" data-v="${v}" class="${S.settings.monthMode === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${S.settings.monthMode === 'nomina' ? `<p class="kind-help">Cada mes empieza el día que cobras la nómina y termina el día antes de la siguiente.
       Si te pagan tarde, el mes se alarga solo. Solo cuentan los ingresos de la categoría Nómina.</p>
-      <label class="set-row plain"><span>Una nómina cobrada a partir del día</span><input data-cutoff inputmode="numeric" value="${S.settings.payCutoff}"><em></em></label>
+      <label class="set-row plain"><span>Una nómina cobrada a partir del día</span><input data-cutoff inputmode="numeric" value="${esc(S.settings.payCutoff)}"><em></em></label>
       <p class="hint" style="margin-top:4px">…cuenta para el mes siguiente. Ejemplo: cobrada el ${S.settings.payCutoff} de octubre, es la de noviembre.</p>`
     : '<p class="kind-help" style="margin:0">Cada mes va del día 1 al último, como en el banco.</p>'}
   </section>
@@ -693,9 +768,9 @@ function renderSheet(focus) {
       ${f.type === 'ahorro' ? `<p class="kind-help">Dinero que pasas de la nómina a tu cuenta de ahorros. Se resta de lo que te queda este mes y se suma solo a Ahorros.</p>
       <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">` : `
       <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
-      <div class="chips">${catList(f.type).map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips">${catList(f.type).map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
       ${subList(f.type, f.category).length ? `<p class="sub-label">¿De qué es?</p>
-        <div class="chips sub">${subList(f.type, f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>` : ''}
+        <div class="chips sub">${subList(f.type, f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${f.type === 'gasto' && (f.category === 'transporte' || f.category === 'coche') ? '<p class="note">¿Es gasolina? Apúntala en la pestaña Coche para que salga de la hucha y no de tus gastos.</p>' : ''}`}`;
   } else {
     const kinds = FUNDS[f.kind].kinds;
