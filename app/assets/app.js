@@ -7,8 +7,8 @@
    ===================================================================== */
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
-const SCHEMA = 4;
-const APP_VERSION = '1.5';
+const SCHEMA = 5;
+const APP_VERSION = '1.6';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -91,6 +91,9 @@ function defaults() {
     movements: [],                                   // {id, type:'gasto'|'ingreso', amount, category, sub?, date:'YYYY-MM-DD', note, created}
     car: { start: null, startDate: null, movements: [] }, // movements: {id, kind, amount, date, note, created}
     savings: { start: null, startDate: null, movements: [] }, // igual que car, con kind 'deposito' | 'retirada'
+    // Suscripciones y gastos fijos: {id, name, amount, category, sub?, freq: 'mensual'|'anual', start: fecha del
+    // primer cobro, n: cobros ya apuntados, created}. Cada cobro se apunta como un gasto normal con `rec: id`.
+    recurring: [],
     budgets: {},                                     // {categoryId: céntimos al mes}
     // monthMode: 'calendario' (del 1 al último día) o 'nomina' (cada mes empieza el día que cobras la nómina).
     // payCutoff: una nómina cobrada a partir de este día cuenta para el mes siguiente.
@@ -174,8 +177,21 @@ function sanitize(d, base) {
   };
   const ids = type => cats[type].map(c => c.id);
   const subs = cats.gasto.concat(cats.ingreso).flatMap(c => (c.subs || []).map(s => s.id));
-  const movements = d.movements.map(m => cleanEntry(m, { type: ['gasto', 'ingreso'], category: ids('gasto').concat(ids('ingreso')), sub: subs }))
-    .filter(m => m && m.type && m.category && ids(m.type).includes(m.category));
+  const movements = d.movements.map(m => {
+    const c = cleanEntry(m, { type: ['gasto', 'ingreso'], category: ids('gasto').concat(ids('ingreso')), sub: subs });
+    if (c && typeof m.rec === 'string' && ID_RE.test(m.rec)) c.rec = m.rec;
+    return c;
+  }).filter(m => m && m.type && m.category && ids(m.type).includes(m.category));
+  const recurring = (Array.isArray(d.recurring) ? d.recurring : []).map(r => {
+    const cat = r && cats.gasto.find(c => c.id === r.category);
+    if (!cat || !ID_RE.test(r.id) || !['mensual', 'anual'].includes(r.freq)) return null;
+    const amount = cleanAmount(r.amount), start = cleanDate(r.start), n = Number(r.n);
+    if (!amount || !start) return null;
+    const out = { id: r.id, name: cleanText(r.name, 40) || 'Suscripción', amount, category: cat.id, freq: r.freq, start,
+      n: Number.isInteger(n) && n >= 0 && n < 10000 ? n : 0, created: Number(r.created) || 0 };
+    if ((cat.subs || []).some(x => x.id === r.sub)) out.sub = r.sub;
+    return out;
+  }).filter(Boolean);
   const budgets = {};
   for (const id of ids('gasto')) { const v = cleanAmount(d.budgets && d.budgets[id]); if (v) budgets[id] = v; }
   const cut = Number(d.settings && d.settings.payCutoff);
@@ -185,6 +201,7 @@ function sanitize(d, base) {
     movements,
     car: cleanFund(d.car, Object.keys(CAR_KINDS), Object.keys(SOURCES.aportacion)),
     savings: cleanFund(d.savings, Object.keys(SAV_KINDS), Object.keys(SOURCES.deposito)),
+    recurring,
     budgets,
     settings: {
       monthMode: d.settings && d.settings.monthMode === 'nomina' ? 'nomina' : 'calendario',
@@ -194,7 +211,12 @@ function sanitize(d, base) {
   };
 }
 
+const UNDO_KEY = 'finanzas-antes-de-importar';
 const store = {
+  /** Copia de los datos que había antes de la última importación, para poder deshacerla. */
+  loadUndo() { try { return parseJson(localStorage.getItem(UNDO_KEY)); } catch (e) { return null; } },
+  saveUndo(json) { try { localStorage.setItem(UNDO_KEY, JSON.stringify({ date: today(), json })); return true; } catch (e) { return false; } },
+  clearUndo() { try { localStorage.removeItem(UNDO_KEY); } catch (e) { /* nada que borrar */ } },
   load() {
     try { return window.Android ? Android.load() : (localStorage.getItem('finanzas') || ''); } catch (e) { return ''; }
   },
@@ -323,6 +345,48 @@ function periodSub(mk) {
   const r = periodRange(mk), natural = r.from === mk + '-01' && r.to === dayBefore(shiftMonth(mk, 1) + '-01');
   return natural ? '' : shortDate(r.from) + ' – ' + shortDate(r.to);
 }
+
+/* --------- Suscripciones y gastos fijos --------- */
+
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+/** Fecha del cobro número k (0 = el primero). El día se ajusta en meses más cortos (un 31 cae el 30 o el 28). */
+function recDate(r, k) {
+  const step = r.freq === 'anual' ? 12 : 1, day = Number(r.start.slice(8));
+  const [y0, m0] = r.start.split('-').map(Number), t = m0 - 1 + k * step;
+  const y = y0 + Math.floor(t / 12), m = (t % 12) + 1;
+  return `${y}-${pad(m)}-${pad(Math.min(day, daysIn(y, m)))}`;
+}
+/** Apunta como gasto cada cobro que ya ha llegado (hasta hoy, también los de días sin abrir la app). Devuelve cuántos. */
+function applyRecurring() {
+  const now = today();
+  let made = 0;
+  for (const r of S.recurring) {
+    for (let guard = 0; guard < 600; guard++) {
+      const date = recDate(r, r.n);
+      if (date > now) break;
+      S.movements.push(Object.assign({ id: uid(), type: 'gasto', category: r.category, amount: r.amount, date, note: r.name,
+        created: Date.now(), rec: r.id }, r.sub ? { sub: r.sub } : {}));
+      r.n++;
+      made++;
+    }
+  }
+  return made;
+}
+/** Cobros que aún no han llegado dentro de un mes (solo del mes en curso en adelante). */
+function pendingCharges(mk) {
+  const range = periodRange(mk), now = today(), out = [];
+  for (const r of S.recurring) {
+    for (let k = r.n; k < r.n + 400; k++) {
+      const date = recDate(r, k);
+      if (date > range.to) break;
+      if (date > now && date >= range.from) out.push({ r, date });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+const recEvery = r => r.freq === 'anual'
+  ? `cada año el ${shortDate(r.start)}`
+  : `cada mes el día ${Number(r.start.slice(8))}`;
 
 /** Gastos del periodo, incluidas las aportaciones a la hucha del coche pagadas con la nómina (cuentan como Transporte). */
 function expenses(prefix) {
@@ -482,7 +546,7 @@ function rowMov(m) {
   return `<button class="row" data-act="${m.car ? 'editcar' : 'edit'}" data-id="${esc(m.id)}">
     <i style="background:${info.color}"></i>
     <div class="rt"><div class="rn">${esc(name)}</div>
-      <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
+      <div class="rs">${m.rec ? '🔁 ' : ''}${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${eur(m.amount)}</div></button>`;
 }
 
@@ -505,6 +569,18 @@ function rowSav(m) {
     <div class="rt"><div class="rn">${name}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${k.sign > 0 ? 'pos' : ''}">${k.sign > 0 ? '+' : '−'}${eur(m.amount)}</div></button>`;
+}
+
+function pendingCard(mk, left) {
+  if (mk < curMonth()) return '';
+  const pend = pendingCharges(mk);
+  if (!pend.length) return '';
+  const total = pend.reduce((t, p) => t + p.r.amount, 0);
+  return `<section class="card"><h2>Cobros fijos pendientes <button class="link" data-act="gorecs">Gestionar</button></h2>
+    ${pend.map(p => `<div class="kv"><span>🔁 ${esc(p.r.name)} · ${shortDate(p.date)}</span><span>${eur(p.r.amount)}</span></div>`).join('')}
+    <div class="sep"></div>
+    <div class="kv"><span>Te quedará después de estos cobros</span><span class="${left - total < 0 ? 'neg-text' : ''}">${eur(left - total)}</span></div>
+  </section>`;
 }
 
 function viewMonth() {
@@ -538,8 +614,11 @@ function viewMonth() {
 
   return `${needsInstall() ? `<div class="note install"><b>Instálala en tu iPhone</b> para que no se borren los datos:
     <ol><li>Pulsa el botón Compartir de Safari</li><li>Elige «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
+  ${isAndroidWeb ? `<div class="note install"><b>Instálala en tu móvil</b> para usarla como una app:
+    <ol><li>Abre el menú ⋮ de Chrome</li><li>Elige «Instalar app» o «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
   ${periodNav(monthLabel(mk), periodSub(mk))}
   <div class="stats">${stat('Ingresos', eur(tI))}${stat('Gastos', eur(tE))}${stat('Te queda', eur(left), left < 0 ? 'neg' : 'hl')}</div>
+  ${pendingCard(mk, left)}
   ${tS ? `<p class="note">Has pasado ${eur(tS)} a ahorros este mes. Ya está restado de lo que te queda y sumado a tu cuenta de ahorros.</p>` : ''}
   <section class="card"><h2>Gastos por categoría</h2>
     ${cats.length ? `${donut(cats, tE)}<div class="legend">${cats.map(c => `
@@ -686,8 +765,27 @@ Metido ${eur(savStats(`${y}-${pad(i + 1)}`).dep)} · Sacado ${eur(savStats(`${y}
     </section>`;
 }
 
+function recCard() {
+  const list = S.recurring.slice().sort((a, b) => recDate(a, a.n).localeCompare(recDate(b, b.n)));
+  const monthly = sum(S.recurring.filter(r => r.freq === 'mensual')), yearly = sum(S.recurring.filter(r => r.freq === 'anual'));
+  return `<section class="card" id="recs"><h2>Suscripciones y gastos fijos</h2>
+    <p class="kind-help">Se apuntan solos como gasto el día que toca, con la cantidad que indiques.</p>
+    ${list.length ? `<div class="list">${list.map(r => `<button class="row" data-act="editrec" data-id="${esc(r.id)}">
+        <i style="background:${catInfo('gasto', r.category).color}"></i>
+        <div class="rt"><div class="rn">${esc(r.name)}</div>
+          <div class="rs">${recEvery(r)} · próximo ${shortDate(recDate(r, r.n))}</div></div>
+        <div class="ra">${eur(r.amount)}</div></button>`).join('')}</div>
+      <div class="sep"></div>
+      ${monthly ? `<div class="kv"><span>Total al mes</span><span>${eur(monthly)}</span></div>` : ''}
+      ${yearly ? `<div class="kv"><span>Total anual (pagos una vez al año)</span><span>${eur(yearly)}</span></div>` : ''}` : ''}
+    <button class="secondary" data-act="addrec" style="margin-top:10px">+ Añadir suscripción o gasto fijo</button>
+  </section>`;
+}
+
 function viewSettings() {
+  const undo = store.loadUndo();
   return `<h1 class="title">Ajustes</h1>
+  ${recCard()}
   <section class="card"><h2>Presupuesto mensual por categoría</h2>
     ${catList('gasto').map(c => `<label class="set-row"><i style="background:${catInfo('gasto', c.id).color}"></i><span>${esc(c.name)}</span>
       <input data-budget="${esc(c.id)}" inputmode="decimal" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
@@ -716,8 +814,10 @@ function viewSettings() {
     <p style="margin:0 0 12px;color:var(--text-2);font-size:14px">Guarda un archivo con todos tus datos (en Drive, descargas…). Te sirve si cambias de móvil o reinstalas la app.</p>
     <div class="btns"><button class="primary" data-act="export">Exportar copia</button><button class="secondary" data-act="import">Importar copia</button></div>
     <p class="hint">${S.lastExport ? 'Última copia: ' + S.lastExport.split('-').reverse().join('/') : 'Aún no has hecho ninguna copia.'}</p>
+    ${undo ? `<button class="danger" data-act="undoimport">Deshacer la última importación</button>
+      <p class="hint" style="margin-top:0">Recupera los datos que tenías antes de importar el ${esc(shortDate(undo.date))}.</p>` : ''}
   </section>
-  <p class="about">Finanzas ${APP_VERSION} · ${S.movements.length + S.car.movements.length + S.savings.movements.length} movimientos · tus datos se guardan solo en este móvil</p>`;
+  <p class="about">Finanzas ${APP_VERSION} · ${S.movements.length + S.car.movements.length + S.savings.movements.length} movimientos · ${S.recurring.length} suscripciones · tus datos se guardan solo en este móvil</p>`;
 }
 
 function render() {
@@ -739,6 +839,14 @@ function openMovForm(id) {
     ? { kind: 'mov', id: m.id, created: m.created, type: m.type, amount: amountText(m.amount), category: m.category, sub: m.sub || null, date: m.date, note: m.note || '' }
     : { kind: 'mov', type: 'gasto', amount: '', category: null, sub: null, date: month === curMonth() ? today() : periodRange(month).from, note: '' };
   renderSheet(!m);
+}
+
+function openRecForm(id) {
+  const r = id && S.recurring.find(x => x.id === id);
+  ui.form = r
+    ? { kind: 'rec', id: r.id, created: r.created, amount: amountText(r.amount), note: r.name, category: r.category, sub: r.sub || null, freq: r.freq, date: recDate(r, r.n) }
+    : { kind: 'rec', amount: '', note: '', category: 'suscrip', sub: null, freq: 'mensual', date: today() };
+  renderSheet(!r);
 }
 
 /** Formulario de una cuenta aparte: fund = 'car' (hucha del coche) o 'sav' (ahorros). */
@@ -772,6 +880,13 @@ function renderSheet(focus) {
       ${subList(f.type, f.category).length ? `<p class="sub-label">¿De qué es?</p>
         <div class="chips sub">${subList(f.type, f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${f.type === 'gasto' && (f.category === 'transporte' || f.category === 'coche') ? '<p class="note">¿Es gasolina? Apúntala en la pestaña Coche para que salga de la hucha y no de tus gastos.</p>' : ''}`}`;
+  } else if (f.kind === 'rec') {
+    body = `<input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
+      <div class="seg">${[['mensual', 'Cada mes'], ['anual', 'Cada año']].map(([v, l]) => `<button data-act="ffreq" data-v="${v}" class="${f.freq === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p class="sub-label">Categoría</p>
+      <div class="chips">${catList('gasto').map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+      ${subList('gasto', f.category).length ? `<p class="sub-label">¿De qué es?</p>
+        <div class="chips sub">${subList('gasto', f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}`;
   } else {
     const kinds = FUNDS[f.kind].kinds;
     body = `<div class="seg">${Object.entries(kinds).map(([k, v]) => `<button data-act="fkind" data-v="${k}" class="${f.fk === k ? 'on' : ''}">${v.icon} ${v.name}</button>`).join('')}</div>
@@ -781,11 +896,17 @@ function renderSheet(focus) {
         <p class="kind-help">${SOURCES[f.fk][f.src].help}</p>` : ''}
       <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">`;
   }
-  const title = f.kind === 'mov' ? (f.id ? 'Editar movimiento' : 'Nuevo movimiento') : (f.id ? 'Editar · ' : '') + FUNDS[f.kind].title;
+  const isRec = f.kind === 'rec';
+  const title = f.kind === 'mov' ? (f.id ? 'Editar movimiento' : 'Nuevo movimiento')
+    : isRec ? (f.id ? 'Editar suscripción' : 'Nueva suscripción') : (f.id ? 'Editar · ' : '') + FUNDS[f.kind].title;
+  const dateLabel = isRec ? (f.id ? 'Próximo cobro' : 'Primer cobro') : 'Fecha';
+  const noteLabel = isRec ? 'Nombre' : 'Nota (opcional)';
+  const notePh = isRec ? 'p. ej. Netflix, gimnasio, alquiler' : f.kind === 'mov' ? 'p. ej. compra semanal' : FUNDS[f.kind].placeholder;
   $('#panel').innerHTML = `<div class="sh-head"><h3>${title}</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
     ${body}
-    <label class="field"><span>Fecha</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
-    <label class="field"><span>Nota (opcional)</span><input id="f-note" maxlength="80" placeholder="${f.kind === 'mov' ? 'p. ej. compra semanal' : FUNDS[f.kind].placeholder}" value="${esc(f.note)}"></label>
+    <label class="field"><span>${noteLabel}</span><input id="f-note" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
+    <label class="field"><span>${dateLabel}</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
+    ${isRec ? `<p class="hint" style="margin:-4px 0 12px">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}
     <button class="primary" data-act="fsave">${f.id ? 'Guardar cambios' : 'Añadir'}</button>
     ${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}`;
   $('#sheet').classList.remove('hidden');
@@ -809,6 +930,7 @@ function saveForm() {
   if (!(amount > 0)) return toast('Escribe una cantidad válida');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('Elige una fecha');
   const base = { id: f.id || uid(), amount, date: f.date, note: f.note.trim(), created: f.created || Date.now() };
+  if (f.kind === 'rec') return saveRec(f, amount);
   if (f.kind === 'mov' && f.type === 'ahorro') {
     if (S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');
     S.savings.movements.push(Object.assign(base, { kind: 'deposito', src: 'nomina' }));
@@ -830,8 +952,35 @@ function saveForm() {
   toast(saved === shown || ui.tab === 'anio' ? 'Guardado' : 'Guardado en ' + monthLabel(saved));
 }
 
+function saveRec(f, amount) {
+  const name = f.note.trim();
+  if (!name) return toast('Ponle un nombre (p. ej. Netflix)');
+  if (!f.category) return toast('Elige una categoría');
+  const subs = subList('gasto', f.category);
+  if (subs.length && !subs.some(s => s.id === f.sub)) return toast('Elige de qué es el gasto');
+  // Si no cambian la fecha ni la frecuencia se mantiene el calendario; si cambian, empieza de nuevo en la fecha elegida.
+  const old = f.id && S.recurring.find(r => r.id === f.id);
+  const same = old && old.freq === f.freq && recDate(old, old.n) === f.date;
+  const r = Object.assign({ id: f.id || uid(), name, amount, category: f.category, freq: f.freq,
+    start: same ? old.start : f.date, n: same ? old.n : 0, created: f.created || Date.now() }, subs.length ? { sub: f.sub } : {});
+  upsert(S.recurring, r);
+  const made = applyRecurring();
+  persist();
+  closeSheet();
+  render();
+  toast(made ? `Guardada · ${made} ${made > 1 ? 'cobros apuntados' : 'cobro apuntado'}` : 'Guardada · próximo cobro el ' + shortDate(recDate(r, r.n)));
+}
+
 function deleteForm() {
   const f = ui.form;
+  if (f.kind === 'rec') {
+    if (!confirm('¿Eliminar esta suscripción? Los cobros ya apuntados se quedan; solo deja de apuntar los siguientes.')) return;
+    S.recurring = S.recurring.filter(r => r.id !== f.id);
+    persist();
+    closeSheet();
+    render();
+    return toast('Suscripción eliminada');
+  }
   if (!confirm('¿Eliminar este movimiento?')) return;
   const arr = f.kind === 'mov' ? S.movements : FUNDS[f.kind].store().movements;
   const i = arr.findIndex(x => x.id === f.id);
@@ -849,31 +998,43 @@ function deleteForm() {
 function exportBackup() {
   const name = `finanzas-copia-${today()}.json`, json = JSON.stringify(S, null, 1);
   if (window.Android) return Android.exportBackup(json, name);
-  // iPhone: hoja de compartir (Guardar en Archivos, WhatsApp, correo…).
   const file = new File([json], name, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  // iPhone: hoja de compartir (Guardar en Archivos, WhatsApp, correo…). En Android y ordenador, descarga directa.
+  if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
     return navigator.share({ files: [file], title: name })
       .then(() => window.onExportDone(true))
       .catch(err => { if (err && err.name !== 'AbortError') window.onExportDone(false); });
   }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const url = URL.createObjectURL(file), a = document.createElement('a');
+  a.href = url;
   a.download = name;
+  a.className = 'hidden';
+  document.body.appendChild(a);
   a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
   window.onExportDone(true);
 }
 
 window.onExportDone = ok => {
   if (ok) { S.lastExport = today(); persist(); render(); }
-  toast(ok ? 'Copia guardada' : 'No se pudo guardar la copia');
+  toast(ok ? (isIOS ? 'Copia guardada' : 'Copia guardada en Descargas') : 'No se pudo guardar la copia');
 };
 
 function importBackup() {
   if (window.Android) return Android.importBackup();
+  // Sin filtro de tipo: algunos móviles no dejan elegir un .json si se filtra. El contenido se valida al importar.
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.json,application/json';
-  inp.onchange = () => inp.files[0] && inp.files[0].text().then(window.onImportData);
+  inp.className = 'hidden';
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0];
+    inp.remove();
+    if (!file) return;
+    if (file.size > 20e6) return toast('Ese archivo es demasiado grande para ser una copia');
+    file.text().then(window.onImportData, () => toast('No se pudo leer el archivo'));
+  };
+  document.body.appendChild(inp);
   inp.click();
 }
 
@@ -883,10 +1044,13 @@ window.onImportData = text => {
   const n = d.movements.length + (d.car && d.car.movements ? d.car.movements.length : 0)
     + (d.savings && d.savings.movements ? d.savings.movements.length : 0);
   if (!confirm(`Se sustituirán tus datos actuales por los de la copia (${n} movimientos). ¿Continuar?`)) return;
+  if (!window.Android) store.saveUndo(JSON.stringify(S));
   S = migrate(d);
+  applyRecurring();
   persist();
   render();
-  toast('Copia restaurada');
+  const kept = S.movements.length + S.car.movements.length + S.savings.movements.length;
+  toast(kept < n ? `Copia restaurada (${n - kept} movimientos no válidos descartados)` : 'Copia restaurada');
 };
 
 /* =====================================================================
@@ -971,6 +1135,20 @@ const ACTIONS = {
   },
   export: exportBackup,
   import: importBackup,
+  undoimport: () => {
+    const undo = store.loadUndo(), d = undo && parseJson(undo.json);
+    if (!d) return toast('No hay nada que deshacer');
+    if (!confirm('¿Volver a los datos que tenías antes de importar? Se perderá lo que hayas apuntado desde entonces.')) return;
+    S = migrate(d);
+    persist();
+    store.clearUndo();
+    render();
+    toast('Importación deshecha');
+  },
+  addrec: () => openRecForm(null),
+  editrec: el => openRecForm(el.dataset.id),
+  ffreq: el => { readForm(); ui.form.freq = el.dataset.v; renderSheet(); },
+  gorecs: () => { ui.tab = 'ajustes'; render(); const c = $('#recs'); if (c) c.scrollIntoView(); },
 };
 
 function movePeriod(d) {
@@ -1051,10 +1229,17 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 /** En Safari sin instalar, iOS puede borrar los datos tras unos días sin uso; instalada no. */
 function needsInstall() { return !window.Android && isIOS && !isStandalone; }
+const isAndroidWeb = !window.Android && /Android/.test(navigator.userAgent) && !isStandalone;
 
 if (!window.Android && /^https?:$/.test(location.protocol)) {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
+
+// Cobros de suscripciones que hayan llegado desde la última vez (también al volver a la app otro día).
+if (applyRecurring()) persist();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !ui.form && applyRecurring()) { persist(); render(); }
+});
 
 render();

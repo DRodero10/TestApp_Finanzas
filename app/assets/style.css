@@ -191,3 +191,5 @@ input { font: inherit; color: var(--text); -webkit-user-select: text; user-selec
   padding: 7px 10px; max-width: 240px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.4); white-space: pre-line; }
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(150px + env(safe-area-inset-bottom)); z-index: 50;
   background: #f0efec; color: #121211; border-radius: 10px; padding: 9px 14px; font-size: 14px; max-width: 86vw; text-align: center; }
+
+.neg-text { color: var(--bad); }
