@@ -1,0 +1,161 @@
+# Guía para agentes de IA
+
+Este documento explica cómo está construida la app **Finanzas**, por qué se tomó cada decisión y qué reglas hay
+que respetar al modificarla. Léelo entero antes de tocar el código.
+
+## 1. Qué es
+
+App de finanzas personales para el móvil: se apuntan ingresos y gastos, y la app muestra en qué se va el dinero
+cada mes, compara meses del año y lleva el saldo de dos cuentas aparte (una "hucha" para el coche y una cuenta de
+ahorros). Toda la interfaz está en español.
+
+Se usa como **web app instalable (PWA)** publicada en GitHub Pages, tanto en iPhone como en Android. Cada persona
+que la instala tiene sus propios datos, solo en su dispositivo.
+
+## 2. Principios de diseño (no negociables)
+
+| Principio | Por qué |
+|---|---|
+| **Sin servidor ni base de datos.** Los datos viven solo en el dispositivo (`localStorage`, clave `finanzas`). | Privacidad total y coste cero. Nadie puede leer los datos de nadie desde el repositorio ni desde la web. No añadas backend, analíticas ni servicios externos. |
+| **Sin dependencias ni paso de compilación.** HTML, CSS y JavaScript puros en `app/assets`. | Lo que hay en el repo es exactamente lo que se publica. Nada que actualizar, nada que pueda romperse ni colar código de terceros. |
+| **Nunca perder datos al actualizar.** Toda versión nueva debe leer los datos de cualquier versión anterior. | Los usuarios actualizan sin hacer nada (la PWA se actualiza sola). Ver §5. |
+| **Todo lo que entra se valida y todo lo que se pinta se escapa.** | Una copia de seguridad importada podría estar manipulada. Ver §7. |
+| **Cantidades en céntimos (enteros).** | Evita errores de redondeo al sumar decimales. Solo se convierte a euros al mostrar. |
+
+## 3. Estructura del repositorio
+
+```
+app/assets/            ← LA APP (es lo único que se publica)
+  index.html           Esqueleto, CSP y barra de pestañas
+  app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
+  style.css            Estilos (tema oscuro único)
+  sw.js                Service worker: funcionamiento sin conexión
+  manifest.webmanifest Manifiesto PWA
+  icon-*.png           Iconos
+.github/workflows/pages.yml   Publica app/assets en GitHub Pages en cada push a main
+app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo (ver §10)
+```
+
+## 4. Arquitectura de `app.js`
+
+Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
+
+1. **Constantes**: `SCHEMA` (versión del formato de datos), `APP_VERSION`, colores de categorías, tipos de
+   movimiento de las cuentas aparte (`CAR_KINDS`, `SAV_KINDS`), orígenes del dinero (`SOURCES`) y `FUNDS`.
+2. **Datos**: `defaults()` define la forma completa de los datos; `migrate()` actualiza datos antiguos;
+   `sanitize()` los valida. El estado global es `S`; se guarda con `persist()`.
+3. **Utilidades**: formato de euros y fechas, `parseAmount()` (acepta `12,50` y `12.50`).
+4. **Periodos**: qué es un "mes" (ver §6).
+5. **Suscripciones**: cálculo y registro automático de cobros periódicos.
+6. **Consultas**: `expenses()`, `incomes()`, `toSavings()`, `carStats()`, `savStats()`, `fundBalance()`. Reciben
+   un periodo `'YYYY-MM'` o `'YYYY'`. **Las vistas nunca filtran fechas por su cuenta: usan estas funciones.**
+7. **Gráficos**: SVG generado a mano (`barChart`, `donut`), con barras redondeadas en el extremo del dato y
+   detalle al tocar.
+8. **Vistas**: `viewMonth`, `viewYear`, `viewCar`, `viewSavings`, `viewSettings`. Cada una devuelve HTML y
+   `render()` lo pinta. No hay framework: se vuelve a pintar la vista entera tras cada cambio.
+9. **Formularios**: una única hoja inferior (`renderSheet`) para todos los tipos de alta (`ui.form.kind`:
+   `mov`, `car`, `sav`, `rec`).
+10. **Copias de seguridad**: exportar e importar JSON.
+11. **Eventos**: delegación. Los elementos llevan `data-act="nombre"` y el objeto `ACTIONS` tiene la función de
+    cada acción. **No uses manejadores en línea (`onclick=`)**: la CSP los bloquea.
+
+## 5. Modelo de datos y migraciones
+
+Forma actual (ver `defaults()` para el detalle):
+
+```js
+{
+  version, categories: { gasto: [...], ingreso: [...] },   // categorías con subtipos opcionales (subs)
+  movements: [{ id, type: 'gasto'|'ingreso', amount, category, sub?, date: 'YYYY-MM-DD', note, created, rec? }],
+  car:     { start, startDate, movements: [{ id, kind, amount, date, note, created, src? }] },
+  savings: { start, startDate, movements: [...] },
+  recurring: [{ id, name, amount, category, sub?, freq: 'mensual'|'anual', start, n, created }],
+  budgets: { categoryId: céntimos }, settings: { monthMode, payCutoff }, lastExport
+}
+```
+
+**Regla para cambiar la forma de los datos:**
+1. Sube `SCHEMA`.
+2. Añade un paso en `migrate()` (`if (d.version < N) { ... }`) que convierta los datos antiguos sin perder nada.
+3. Añade el campo nuevo a `defaults()` y su validación a `sanitize()`. **Un campo que `sanitize()` no conoce se
+   descarta.**
+4. Los movimientos antiguos sin un campo nuevo deben seguir comportándose como antes (por ejemplo, `carSrc()` y
+   `savSrc()` dan un valor por defecto cuando falta `src`).
+
+## 6. Reglas de negocio y por qué
+
+- **Hucha del coche** (`car`): cuenta aparte para gastos de coche compensados con lo que pagan los pasajeros de
+  viajes compartidos. La gasolina resta y los pagos de pasajeros suman; **ninguno cuenta en los gastos ni en los
+  ingresos del mes**, porque es dinero que entra y sale de esa cuenta. Una **aportación** sí puede contar: si sale
+  de la nómina es gasto de Transporte del mes; si sale de ahorros, se resta de la cuenta de ahorros.
+- **Ahorros** (`savings`): no cuentan como gasto ni como ingreso. Lo que se pasa **desde la nómina** (tipo
+  "A ahorros" en el formulario principal o `src: 'nomina'`) se resta de "Te queda" del mes; lo que entra de otro
+  sitio, no. Las aportaciones a la hucha pagadas con ahorros aparecen como retiradas (`savMovs()`).
+- **Meses según nómina** (`settings.monthMode`): el usuario cobra a final de mes y vive del sueldo el mes
+  siguiente. En este modo, cada mes empieza el día en que se cobra su nómina y acaba el día anterior a la siguiente.
+  Una nómina cobrada a partir del día `payCutoff` cuenta para el mes siguiente. Si un mes no tiene nómina, empieza
+  el día 1. Así los retrasos en el pago alargan el mes solos. Solo marcan el inicio los ingresos de categoría
+  `nomina`. El modo "calendario" (meses naturales) se puede elegir en Ajustes y no altera ningún dato.
+- **Suscripciones** (`recurring`): cada cobro se guarda como un gasto normal con `rec: id`, para que cuente,
+  se pueda editar o borrar uno a uno y entre en las copias. `n` es cuántos cobros se han apuntado ya; el cobro `k`
+  cae en `recDate(r, k)`. Los días que no existen en un mes caen en su último día. `applyRecurring()` se ejecuta
+  al abrir la app y al volver a ella, y apunta también los cobros de días en que no se abrió. Cambiar solo la
+  cantidad mantiene el calendario; cambiar la fecha o la frecuencia lo reinicia desde esa fecha.
+
+## 7. Seguridad (mantener siempre)
+
+- **CSP** en `index.html`: solo se ejecutan los scripts propios, no se permiten conexiones a otros servidores ni
+  manejadores en línea. Si añades algo que la CSP bloquea, cambia tu código; no relajes la política. (`file:`
+  aparece porque el envoltorio Android cargaba la app desde el APK.)
+- **Validación**: `sanitize()` reconstruye los datos campo a campo con expresiones regulares para ids y fechas,
+  límites para cantidades y listas de valores permitidos. Se ejecuta al cargar y al importar.
+- **Escape**: todo valor que venga de los datos pasa por `esc()` al insertarse en HTML, **también dentro de
+  atributos** (`data-id="${esc(m.id)}"`).
+- **Nada sensible en el repositorio**: ni datos, ni copias exportadas, ni claves (ver `.gitignore`). Nada de
+  datos personales en commits ni en archivos versionados.
+
+## 8. Copias de seguridad
+
+- **Exportar**: en iPhone abre la hoja de compartir (Guardar en Archivos); en Android y ordenador descarga el
+  archivo directamente, porque la hoja de compartir de Android no deja guardar el archivo con facilidad.
+- **Importar**: el selector no filtra por tipo, porque algunos Android marcan los `.json` sin tipo y no dejan
+  elegirlos. El contenido se valida, se avisa si se descartó algo y se guarda la versión anterior en
+  `localStorage['finanzas-antes-de-importar']` para poder deshacer desde Ajustes.
+
+## 9. Versiones, publicación y flujo de trabajo
+
+**En cada cambio que se publique:**
+1. Sube `APP_VERSION` en `app.js` (se ve al final de Ajustes).
+2. Cambia el nombre de `CACHE` en `sw.js` (`finanzas-vN`) para que el service worker renueve los archivos.
+3. Si cambia la forma de los datos, sigue §5.
+
+**Service worker**: estrategia de red primero con `cache: 'no-cache'`. Con conexión siempre llega la última
+versión; sin conexión se usa la copia guardada.
+
+**Probar en local**: sirve `app/assets` con cualquier servidor estático (por ejemplo `python3 -m http.server`) y
+ábrelo en tamaño móvil. Sin conexión al dispositivo los datos se guardan en `localStorage` del navegador. No hay
+tests automáticos: comprueba la sintaxis, prueba cada flujo afectado y revisa la consola (las violaciones de CSP
+aparecen ahí). Si cambias cálculos, verifica los totales con datos de ejemplo conocidos.
+
+**Commits**: Conventional Commits en inglés (`feat:`, `fix:`, `docs:`, `refactor:`…), resumen de 72 caracteres
+como máximo y cuerpo que explique qué cambia y por qué. Usa la identidad de git ya configurada en el repositorio.
+
+**Publicar**: cada push a `main` despliega la web con `.github/workflows/pages.yml`. **Nunca hagas push ni
+publiques nada sin el permiso explícito del propietario, cada vez**, diciendo antes qué se sube. Normalmente el
+agente hace el commit y el propietario sube los cambios desde GitHub Desktop.
+
+## 10. Envoltorio Android (en desuso)
+
+`build.sh`, `app/AndroidManifest.xml`, `app/src` y `app/res` generaban un APK que cargaba `app/assets` en un
+WebView, sin Gradle. **Ya no se usa ni se distribuye**: la app se usa como PWA también en Android. No lo compiles
+salvo que se pida expresamente. Si alguna vez se recupera: la clave de firma y su contraseña (`signing.env`) no
+están en el repositorio, y cada APK nuevo necesita subir `versionCode`.
+
+## 11. Errores ya cometidos (no repetir)
+
+- `Object.assign(base.x, d.x)` en `migrate()` **modifica** el objeto por defecto. No uses `base` como valor de
+  reserva después: crea uno nuevo con `defaults()`.
+- `-0` se muestra como "−0,00 €": usa `valor || 0` al negar cantidades.
+- Las fechas son textos `'YYYY-MM-DD'` y se comparan como texto. No conviertas a `Date` salvo para calcular días
+  (hazlo a mediodía para evitar saltos de horario de verano).
+- Un `<svg>` no tiene `.click()`: en pruebas, usa los elementos HTML equivalentes (por ejemplo la leyenda).

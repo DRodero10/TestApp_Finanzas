@@ -1,11 +1,12 @@
 # Finanzas
 
-App de gastos personales. Un solo código (`app/assets`) para las dos plataformas:
+App de gastos personales para el móvil, publicada como web app instalable (PWA). Cada push a `main` publica
+`app/assets` en GitHub Pages; las actualizaciones llegan solas al abrir la app con conexión.
 
-- **Android**: `./build.sh` genera `Finanzas.apk`. Para actualizar sin perder datos, sube `versionCode` en
-  `app/AndroidManifest.xml`, compila con el mismo `finanzas.keystore` e instala encima.
-- **iPhone**: cada push a `main` publica `app/assets` en GitHub Pages. Se instala desde Safari con
-  Compartir → Añadir a pantalla de inicio, y las actualizaciones llegan solas al abrirla con conexión.
+- **iPhone**: Safari → Compartir → Añadir a pantalla de inicio.
+- **Android**: Chrome → menú ⋮ → Instalar app.
+
+Si eres un agente de IA, lee [AGENTS.md](AGENTS.md) antes de tocar el código.
 
 ## Privacidad y seguridad
 
@@ -20,8 +21,7 @@ App de gastos personales. Un solo código (`app/assets`) para las dos plataforma
 - **Copias de seguridad.** El archivo que genera *Exportar copia* contiene tus datos en claro: guárdalo en un
   sitio privado.
 
-## Firma de Android
+## Envoltorio Android (en desuso)
 
-`finanzas.keystore` y `signing.env` (que guarda su contraseña) **no se suben al repositorio**. Guarda una copia de
-los dos en un sitio seguro: sin ellos no se puede actualizar la app de Android sin desinstalarla y perder los datos.
-Si no existen, `./build.sh` crea una clave nueva con una contraseña aleatoria.
+`./build.sh` generaba un APK que cargaba la misma web en un WebView. Ya no se usa: en Android se instala la PWA.
+Su clave de firma (`finanzas.keystore`) y la contraseña (`signing.env`) **no se suben al repositorio**.
