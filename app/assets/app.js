@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 5;
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -933,12 +933,17 @@ function saveForm() {
   if (f.kind === 'rec') return saveRec(f, amount);
   if (f.kind === 'mov' && f.type === 'ahorro') {
     if (S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');
-    S.savings.movements.push(Object.assign(base, { kind: 'deposito', src: 'nomina' }));
+    // Si era un gasto o ingreso ya guardado, pasa a ahorros: se quita de los movimientos para no contarlo dos veces.
+    if (f.id) S.movements = S.movements.filter(m => m.id !== f.id);
+    upsert(S.savings.movements, Object.assign(base, { kind: 'deposito', src: 'nomina' }));
   } else if (f.kind === 'mov') {
     if (!f.category) return toast('Elige una categoría');
     const subs = subList(f.type, f.category);
     if (subs.length && !subs.some(s => s.id === f.sub)) return toast('Elige de qué es el gasto (' + subs.map(s => s.name).slice(0, 3).join(', ') + '…)');
-    upsert(S.movements, Object.assign(base, { type: f.type, category: f.category }, subs.length ? { sub: f.sub } : {}));
+    // Un cobro de suscripción editado sigue vinculado a ella mientras sea un gasto.
+    const old = f.id && S.movements.find(m => m.id === f.id);
+    upsert(S.movements, Object.assign(base, { type: f.type, category: f.category }, subs.length ? { sub: f.sub } : {},
+      old && old.rec && f.type === 'gasto' ? { rec: old.rec } : {}));
   } else {
     if (SOURCES[f.fk] && !SOURCES[f.fk][f.src]) f.src = Object.keys(SOURCES[f.fk])[0];
     if (f.fk === 'aportacion' && f.src === 'ahorros' && S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');

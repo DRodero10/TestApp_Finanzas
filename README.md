@@ -10,12 +10,12 @@ Si eres un agente de IA, lee [AGENTS.md](AGENTS.md) antes de tocar el código.
 
 ## Privacidad y seguridad
 
-- **No hay servidor ni base de datos.** Los datos solo existen en cada móvil: en Android en `files/data.json`
-  (almacenamiento privado de la app) y en iPhone en el almacenamiento de la web app. Este repositorio y la web
-  publicada contienen únicamente código; nadie puede leer los datos de nadie desde aquí.
+- **No hay servidor ni base de datos.** Los datos solo existen en cada móvil, tanto en Android como en iPhone, en el
+  almacenamiento local de la web app (`localStorage`). Este repositorio y la web publicada contienen únicamente
+  código; nadie puede leer los datos de nadie desde aquí.
 - **Sin conexiones externas.** La app no usa librerías, fuentes ni analíticas de terceros. La política de seguridad
   de contenido (CSP) de `index.html` impide cargar o ejecutar cualquier código que no sea el de la propia app y
-  bloquea conexiones a otros servidores. La versión Android ni siquiera tiene permiso de Internet.
+  bloquea conexiones a otros servidores.
 - **Datos validados.** Todo lo que se carga (incluida una copia importada) se valida campo a campo y todo el
   texto se escapa antes de mostrarse, así que un archivo manipulado no puede inyectar código.
 - **Copias de seguridad.** El archivo que genera *Exportar copia* contiene tus datos en claro: guárdalo en un
