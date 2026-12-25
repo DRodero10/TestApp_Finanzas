@@ -28,7 +28,7 @@ que la instala tiene sus propios datos, solo en su dispositivo.
 app/assets/            ← LA APP (es lo único que se publica)
   index.html           Esqueleto, CSP y barra de pestañas
   app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
-  style.css            Estilos (tema oscuro único)
+  style.css            Estilos (tema claro único, un color por pestaña)
   sw.js                Service worker: funcionamiento sin conexión
   manifest.webmanifest Manifiesto PWA
   icon-*.png           Iconos
@@ -40,7 +40,8 @@ app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo
 
 Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
 
-1. **Constantes**: `SCHEMA` (versión del formato de datos), `APP_VERSION`, colores de categorías, tipos de
+1. **Constantes**: `SCHEMA` (versión del formato de datos), `APP_VERSION`, colores y emojis de categorías
+   (`CAT_COLORS`, `CAT_ICONS`: solo presentación, no se guardan en los datos), tipos de
    movimiento de las cuentas aparte (`CAR_KINDS`, `SAV_KINDS`), orígenes del dinero (`SOURCES`) y `FUNDS`.
 2. **Datos**: `defaults()` define la forma completa de los datos; `migrate()` actualiza datos antiguos;
    `sanitize()` los valida. El estado global es `S`; se guarda con `persist()`.
@@ -50,14 +51,20 @@ Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
 6. **Consultas**: `expenses()`, `incomes()`, `toSavings()`, `carStats()`, `savStats()`, `fundBalance()`. Reciben
    un periodo `'YYYY-MM'` o `'YYYY'`. **Las vistas nunca filtran fechas por su cuenta: usan estas funciones.**
 7. **Gráficos**: SVG generado a mano (`barChart`, `donut`), con barras redondeadas en el extremo del dato y
-   detalle al tocar.
+   detalle al tocar. `barChart` admite `active` para destacar un mes. También están los dibujos: `piggy(mood)` (la
+   hucha: `feliz`, `tranquila`, `preocupada`, `dormida`) y `carArt()`.
 8. **Vistas**: `viewMonth`, `viewYear`, `viewCar`, `viewSavings`, `viewSettings`. Cada una devuelve HTML y
-   `render()` lo pinta. No hay framework: se vuelve a pintar la vista entera tras cada cambio.
+   `render()` lo pinta. No hay framework: se vuelve a pintar la vista entera tras cada cambio. Por eso las
+   animaciones de entrada solo se activan con `render('tab'|'next'|'prev')` (abrir la app, cambiar de pestaña o de
+   periodo); `renderSaved()` anima la cifra y la moneda tras guardar. Con `prefers-reduced-motion` no se anima nada.
 9. **Formularios**: una única hoja inferior (`renderSheet`) para todos los tipos de alta (`ui.form.kind`:
    `mov`, `car`, `sav`, `rec`).
 10. **Copias de seguridad**: exportar e importar JSON.
 11. **Eventos**: delegación. Los elementos llevan `data-act="nombre"` y el objeto `ACTIONS` tiene la función de
     cada acción. **No uses manejadores en línea (`onclick=`)**: la CSP los bloquea.
+
+**Aspecto**: cada pestaña define `--accent`, `--soft` y `--bg` con `body[data-tab=...]` en `style.css`; `TAB_COLORS`
+en `app.js` repite los `--accent` para `theme-color`. El texto sobre `--accent` es blanco (contraste de 4,5:1 o más).
 
 ## 5. Modelo de datos y migraciones
 

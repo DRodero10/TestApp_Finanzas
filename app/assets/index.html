@@ -8,7 +8,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Finanzas</title>
-  <meta name="theme-color" content="#121211">
+  <meta name="theme-color" content="#C4265E">
   <!-- iPhone: instalable con Compartir → Añadir a pantalla de inicio -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -18,12 +18,13 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-tab="mes">
   <main id="view"></main>
 
   <button id="fab" data-act="add" aria-label="Añadir movimiento">+</button>
 
   <nav id="tabs">
+    <span class="pill" aria-hidden="true"></span>
     <button data-act="tab" data-tab="mes">
       <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Mes</button>
     <button data-act="tab" data-tab="anio">

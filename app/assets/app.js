@@ -8,20 +8,28 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 5;
-const APP_VERSION = '1.7';
+const APP_VERSION = '2.0';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-// Paleta categórica (tema oscuro). Cada categoría tiene su color fijo, aunque se reordenen o añadan otras.
-const PALETTE = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'];
-const GRAY = '#8a8984';
+// Paleta categórica (tema claro). Cada categoría tiene su color fijo, aunque se reordenen o añadan otras.
+const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'];
+const GRAY = '#8a8390';
 const CAT_COLORS = {
-  super: '#3987e5', comida: '#d95926', alquiler: '#c98500', piso: '#86b6ef', transporte: '#199e70', coche: '#7fd3b0',
-  seguro: '#f3a77f', ocio: '#d55181', ropa: '#008300', suscrip: '#9085e9', salud: '#e66767',
+  super: '#2a78d6', comida: '#eb6834', alquiler: '#eda100', piso: '#6fa8ea', transporte: '#1baf7a', coche: '#5cc4a0',
+  seguro: '#f0a07c', ocio: '#e87ba4', ropa: '#008300', suscrip: '#4a3aa7', salud: '#e34948',
 };
-const C_IN = '#3987e5';   // serie "Ingresos" en el gráfico anual
-const C_OUT = '#d95926';  // serie "Gastos" en el gráfico anual
+// Emoji de cada categoría. Es solo presentación: no se guarda en los datos.
+const CAT_ICONS = {
+  super: '🛒', comida: '🍔', alquiler: '🏠', piso: '💡', transporte: '🚌', coche: '🚗', seguro: '🛡️', ocio: '🎉', ropa: '👕',
+  suscrip: '📺', salud: '💊', otros: '📦', nomina: '💼', extra: '✨', otros_i: '💰',
+};
+const catIcon = id => (Object.prototype.hasOwnProperty.call(CAT_ICONS, id) ? CAT_ICONS[id] : '🏷️');
+// Color intenso de cada pestaña (el mismo que --accent en style.css); se usa para la barra del navegador.
+const TAB_COLORS = { mes: '#C4265E', anio: '#6741D9', coche: '#0B7A5B', ahorros: '#B84A00', ajustes: '#1D67B0' };
+const C_IN = '#2a78d6';   // serie "Ingresos" en el gráfico anual
+const C_OUT = '#eb6834';  // serie "Gastos" en el gráfico anual
 
 const CAR_KINDS = {
   gasolina:   { name: 'Gasolina',   icon: '⛽', sign: -1, help: 'Lo que echas al coche. Se resta de la hucha y no cuenta como gasto del mes.' },
@@ -285,8 +293,8 @@ function catList(type) { return S.categories[type]; }
 function catInfo(type, id) {
   const list = catList(type), i = list.findIndex(c => c.id === id);
   const name = i >= 0 ? list[i].name : 'Sin categoría';
-  if (type !== 'gasto') return { name, color: 'var(--pos)' };
-  return { name, color: CAT_COLORS[id] || GRAY };
+  if (type !== 'gasto') return { name, color: 'var(--pos)', icon: catIcon(id) };
+  return { name, color: CAT_COLORS[id] || GRAY, icon: catIcon(id) };
 }
 /** Tipos dentro de una categoría (p. ej. Luz, Agua… en Gastos del piso); [] si no tiene. */
 function subList(type, catId) {
@@ -459,8 +467,9 @@ function barPath(x, w, y0, y1) {
 /**
  * Barras verticales (agrupadas si hay varias series). Al tocar un mes se muestra su detalle.
  * series: [{name, color, values[]}], tip(i) devuelve el texto del detalle.
+ * active: índice del mes destacado (en --accent); los demás salen en un tono pálido.
  */
-function barChart({ labels, series, tip, height = 160 }) {
+function barChart({ labels, series, tip, height = 160, active }) {
   const W = 340, H = height, padL = 30, padB = 18, padT = 8;
   const all = series.flatMap(s => s.values);
   let min = Math.min(0, ...all), max = Math.max(0, ...all);
@@ -479,7 +488,8 @@ function barChart({ labels, series, tip, height = 160 }) {
     const gx = padL + i * slot;
     series.forEach((s, k) => {
       const x = gx + (slot - groupW) / 2 + k * (bw + gap);
-      out += `<path d="${barPath(x, bw, y(0), y(s.values[i]))}" fill="${s.color}"/>`;
+      const color = active == null ? s.color : i === active ? 'var(--accent)' : 'var(--soft)';
+      out += `<path class="col" d="${barPath(x, bw, y(0), y(s.values[i]))}" style="fill:${color};transform-origin:0 ${y(0)}px;--d:${i * 25}ms"/>`;
     });
     out += `<text class="ax x" x="${gx + slot / 2}" y="${H - 4}">${lab}</text>`;
     out += `<rect class="hit" data-act="tip" data-tip="${esc(tip(i))}" x="${gx}" y="0" width="${slot}" height="${H - padB}"/>`;
@@ -496,7 +506,7 @@ function arcPath(c, R, r, a0, a1) {
 }
 
 function donut(items, total) {
-  const C = 70, R = 64, r = 45;
+  const C = 70, R = 66, r = 42;
   let a = -Math.PI / 2;
   const segs = items.map(it => {
     const ang = it.value / total * 2 * Math.PI;
@@ -505,11 +515,74 @@ function donut(items, total) {
       : arcPath(C, R, r, a, a + ang);
     a += ang;
     const dim = ui.filterCat && ui.filterCat !== it.id ? ' class="dim"' : '';
-    return `<path${dim} d="${d}" fill="${it.color}" fill-rule="evenodd" stroke="var(--card)" stroke-width="2" data-act="filter" data-id="${esc(it.id)}"/>`;
+    return `<path${dim} d="${d}" fill="${it.color}" fill-rule="evenodd" stroke="var(--card)" stroke-width="${items.length === 1 ? 0 : 3}" stroke-linejoin="round" data-act="filter" data-id="${esc(it.id)}"/>`;
   }).join('');
-  return `<svg class="donut" viewBox="0 0 140 140">${segs}
+  // La máscara solo sirve para "dibujar" el donut al entrar en la vista; sin animación lo deja entero.
+  return `<svg class="donut" viewBox="0 0 140 140">
+    <mask id="donut-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="140"><circle class="draw" cx="${C}" cy="${C}" r="${(R + r) / 2}" fill="none" stroke="#fff" stroke-width="${R - r + 6}" pathLength="100" transform="rotate(-90 ${C} ${C})"/></mask>
+    <g mask="url(#donut-mask)">${segs}</g>
     <text class="dc-v" x="${C}" y="${C + 3}">${axisEurFull(total)} €</text>
-    <text class="dc-l" x="${C}" y="${C + 19}">gastado</text></svg>`;
+    <text class="dc-l" x="${C}" y="${C + 17}">gastado</text></svg>`;
+}
+
+/** Anillo de progreso de un presupuesto, con el porcentaje en el centro. */
+function ring(spent, budget, color) {
+  const p = Math.round(spent / budget * 100), fill = Math.min(100, spent / budget * 100);
+  return `<svg class="ring" viewBox="0 0 64 64" role="img" aria-label="${p}% gastado">
+    <circle class="track" cx="32" cy="32" r="27"/>
+    ${fill > 0 ? `<circle class="fill" cx="32" cy="32" r="27" pathLength="100" stroke="${color}" stroke-dasharray="100 100" stroke-dashoffset="${100 - fill}" transform="rotate(-90 32 32)"/>` : ''}
+    <text x="32" y="36.5">${p}%</text></svg>`;
+}
+
+/* =====================================================================
+   Dibujos
+   ===================================================================== */
+
+/** La hucha. mood: 'feliz' | 'tranquila' | 'preocupada' | 'dormida'. Las animaciones van por CSS. */
+function piggy(mood) {
+  const eye = x => `<g class="eye"><circle cx="${x}" cy="59" r="5.4" fill="#2B1B3D"/><circle cx="${x + 1.8}" cy="57" r="1.9" fill="#fff"/></g>`;
+  const eyes = mood === 'dormida'
+    ? '<path d="M41 59q6 5.5 12 0M77 59q6 5.5 12 0" class="line"/>'
+    : eye(47) + eye(83);
+  const mouth = { feliz: 'M55 93q10 11 20 0', tranquila: 'M59 95q6 4 12 0', preocupada: 'M58 98q7-6 14 0', dormida: 'M61 95q4 2.5 8 0' }[mood];
+  const extra = mood === 'preocupada'
+    ? `<path d="M40 49q7-1 12-6M90 49q-7-1-12-6" class="line"/>
+       <path class="sweat" d="M106 36c4 6 6 9 6 12a6 6 0 0 1-12 0c0-3 2-6 6-12z" fill="#9fdcff" stroke="#fff" stroke-width="1.5"/>`
+    : mood === 'dormida' ? '<g class="zzz" fill="currentColor"><text x="99" y="32" font-size="13">z</text><text x="108" y="21" font-size="16">z</text><text x="119" y="9" font-size="19">z</text></g>' : '';
+  return `<svg class="piggy ${mood}" viewBox="0 0 130 116" aria-hidden="true">
+    <g class="pig">
+      <path d="M108 76c9 3 17-2 15-8s-11-4-8 2 9 5 13 1" fill="none" stroke="#F4769C" stroke-width="4" stroke-linecap="round"/>
+      <rect x="35" y="94" width="19" height="19" rx="8" fill="#F4769C"/><rect x="76" y="94" width="19" height="19" rx="8" fill="#F4769C"/>
+      <path d="M26 52C19 38 19 19 27 17s22 8 28 16z" fill="#FFB3C8"/><path d="M104 52c7-14 7-33-1-35s-22 8-28 16z" fill="#FFB3C8"/>
+      <path d="M29 42c-3-9-3-17 1-18s11 4 15 9z" fill="#F4769C"/><path d="M101 42c3-9 3-17-1-18s-11 4-15 9z" fill="#F4769C"/>
+      <ellipse cx="65" cy="67" rx="47" ry="40" fill="#FFB3C8"/>
+      <ellipse cx="45" cy="40" rx="9" ry="5" fill="#fff" opacity=".45" transform="rotate(-28 45 40)"/>
+      <rect x="51" y="31" width="28" height="6" rx="3" fill="#8E2B52"/>
+      <ellipse cx="32" cy="74" rx="7.5" ry="5" fill="#FF6F98" opacity=".6"/><ellipse cx="98" cy="74" rx="7.5" ry="5" fill="#FF6F98" opacity=".6"/>
+      ${eyes}
+      <ellipse cx="65" cy="76" rx="18" ry="12.5" fill="#FF8FAF"/>
+      <ellipse cx="58.5" cy="76" rx="3" ry="4.4" fill="#8E2B52"/><ellipse cx="71.5" cy="76" rx="3" ry="4.4" fill="#8E2B52"/>
+      <path d="${mouth}" class="line"/>
+      ${extra}
+    </g>
+    <g class="coin"><circle cx="65" cy="25" r="11" fill="#FFCB3D" stroke="#C98800" stroke-width="2"/><text x="65" y="29.5">€</text></g>
+  </svg>`;
+}
+
+/** El coche de la pestaña Coche, de frente y a juego con la hucha. */
+function carArt() {
+  return `<svg class="carart" viewBox="0 0 130 100" aria-hidden="true">
+    <rect x="20" y="74" width="20" height="22" rx="8" fill="#2B1B3D"/><rect x="90" y="74" width="20" height="22" rx="8" fill="#2B1B3D"/>
+    <path d="M27 46l9-27c2-6 7-9 13-9h32c6 0 11 3 13 9l9 27z" fill="#8EE8C8"/>
+    <path d="M36 44l7-21c1-3 3-4 6-4h32c3 0 5 1 6 4l7 21z" fill="#fff"/>
+    <path d="M49 25l-6 16M58 25l-3 8" stroke="#C5F0DF" stroke-width="4" stroke-linecap="round"/>
+    <ellipse cx="17" cy="45" rx="9" ry="6" fill="#8EE8C8"/><ellipse cx="113" cy="45" rx="9" ry="6" fill="#8EE8C8"/>
+    <rect x="14" y="40" width="102" height="45" rx="20" fill="#8EE8C8"/>
+    <g class="eye"><circle cx="35" cy="59" r="9" fill="#fff"/><circle cx="36" cy="60" r="5" fill="#2B1B3D"/><circle cx="38" cy="58" r="1.8" fill="#fff"/></g>
+    <g class="eye"><circle cx="95" cy="59" r="9" fill="#fff"/><circle cx="94" cy="60" r="5" fill="#2B1B3D"/><circle cx="96" cy="58" r="1.8" fill="#fff"/></g>
+    <ellipse cx="33" cy="73" rx="6" ry="3.5" fill="#FF8FAF" opacity=".75"/><ellipse cx="97" cy="73" rx="6" ry="3.5" fill="#FF8FAF" opacity=".75"/>
+    <path d="M54 65q11 13 22 0z" fill="#2B1B3D"/>
+  </svg>`;
 }
 
 /* =====================================================================
@@ -529,13 +602,25 @@ const ui = {
 
 const periodNav = (label, sub) => `<div class="period"><button data-act="prev" aria-label="Anterior">‹</button>
   <div class="pt"><h1>${label}</h1>${sub ? `<div class="psub">${sub}</div>` : ''}</div><button data-act="next" aria-label="Siguiente">›</button></div>`;
-const stat = (label, value, cls = '') => `<div class="stat ${cls}"><div class="l">${label}</div><div class="v">${value}</div></div>`;
-const empty = t => `<p class="empty">${t}</p>`;
+/** Cantidad ya formateada con los decimales en pequeño. Solo recibe textos de los formateadores de euros. */
+const smallDec = s => s.replace(/,\d\d\s€$|\s€$/, m => `<small>${m}</small>`);
+/** Ancho aproximado (en em) de una cantidad, para que la letra se ajuste al hueco (ver .fit en style.css). */
+function fitW(s) {
+  const cut = s.search(/,\d\d\s€$|\s€$/), w = t => [...t].reduce((a, c) => a + (/\d|−|\+|-|€/.test(c) ? .64 : .32), 0);
+  return (w(s.slice(0, cut)) + w(s.slice(cut)) * .6 + .1).toFixed(2);
+}
+const amountHTML = (s, cls) => `<div class="${cls} fit" style="--w:${fitW(s)}">${smallDec(s)}</div>`;
+/** Cifra protagonista: `data-count` permite contar hasta ella al entrar o al guardar. */
+const heroAmount = c => `<div class="big fit" style="--w:${fitW(eur(c))}" data-count="${c}">${smallDec(eur(c))}</div>`;
+const stat = (label, value, cls = '') => `<div class="stat ${cls}"><div class="l">${label}</div>${amountHTML(value, 'v')}</div>`;
+const empty = (t, icon = '🌱', help = '') => `<div class="empty"><span aria-hidden="true">${icon}</span><p>${t}</p>${help ? `<p class="hint">${help}</p>` : ''}</div>`;
+/** Círculo con el color (en pálido) y el emoji. */
+const ico = (icon, color, cls = '') => `<span class="ico ${cls}" style="--c:${color}" aria-hidden="true">${icon}</span>`;
 
 function rowMov(m) {
   if (m.sav) {
     return `<button class="row" data-act="editsav" data-id="${esc(m.id)}">
-      <i style="background:var(--accent)"></i>
+      ${ico('🐷', 'var(--accent)')}
       <div class="rt"><div class="rn">Pasado a ahorros</div>
         <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
       <div class="ra">−${eur(m.amount)}</div></button>`;
@@ -544,7 +629,7 @@ function rowMov(m) {
   const info = catInfo(m.type, m.category), sub = m.sub ? subName(m.type, m.category, m.sub) : '';
   const name = (inc ? 'Ingreso · ' : '') + info.name + (sub ? ' · ' + sub : '');
   return `<button class="row" data-act="${m.car ? 'editcar' : 'edit'}" data-id="${esc(m.id)}">
-    <i style="background:${info.color}"></i>
+    ${ico(info.icon, info.color)}
     <div class="rt"><div class="rn">${esc(name)}</div>
       <div class="rs">${m.rec ? '🔁 ' : ''}${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${inc ? 'pos' : ''}">${inc ? '+' : '−'}${eur(m.amount)}</div></button>`;
@@ -554,8 +639,8 @@ function rowCar(m) {
   const k = CAR_KINDS[m.kind];
   const from = m.kind === 'aportacion' ? ' · ' + SOURCES.aportacion[carSrc(m)].name.toLowerCase() : '';
   return `<button class="row" data-act="editcar" data-id="${esc(m.id)}">
-    <i style="background:${m.kind === 'gasolina' ? PALETTE[2] : 'var(--pos)'}"></i>
-    <div class="rt"><div class="rn">${k.icon} ${k.name}${from}</div>
+    ${ico(k.icon, m.kind === 'gasolina' ? PALETTE[1] : 'var(--pos)')}
+    <div class="rt"><div class="rn">${k.name}${from}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${k.sign > 0 ? 'pos' : ''}">${k.sign > 0 ? '+' : '−'}${eur(m.amount)}</div></button>`;
 }
@@ -564,8 +649,9 @@ function rowSav(m) {
   const k = SAV_KINDS[m.kind];
   const name = m.carLink ? 'Pasado a la hucha del coche' : k.sign < 0 ? 'Sacado de ahorros'
     : savSrc(m) === 'nomina' ? 'Metido desde la nómina' : 'Metido en ahorros';
+  const icon = m.carLink ? '🚗' : k.sign < 0 ? '💸' : savSrc(m) === 'nomina' ? '💼' : '🎁';
   return `<button class="row" data-act="${m.carLink ? 'editcar' : 'editsav'}" data-id="${esc(m.id)}">
-    <i style="background:${k.sign > 0 ? 'var(--pos)' : 'var(--accent)'}"></i>
+    ${ico(icon, k.sign > 0 ? 'var(--pos)' : 'var(--accent)')}
     <div class="rt"><div class="rn">${name}</div>
       <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${k.sign > 0 ? 'pos' : ''}">${k.sign > 0 ? '+' : '−'}${eur(m.amount)}</div></button>`;
@@ -577,7 +663,8 @@ function pendingCard(mk, left) {
   if (!pend.length) return '';
   const total = pend.reduce((t, p) => t + p.r.amount, 0);
   return `<section class="card"><h2>Cobros fijos pendientes <button class="link" data-act="gorecs">Gestionar</button></h2>
-    ${pend.map(p => `<div class="kv"><span>🔁 ${esc(p.r.name)} · ${shortDate(p.date)}</span><span>${eur(p.r.amount)}</span></div>`).join('')}
+    <div class="list">${pend.map(p => `<div class="row static">${ico(catInfo('gasto', p.r.category).icon, catInfo('gasto', p.r.category).color)}
+      <div class="rt"><div class="rn">${esc(p.r.name)}</div><div class="rs">🔁 ${shortDate(p.date)}</div></div><div class="ra">${eur(p.r.amount)}</div></div>`).join('')}</div>
     <div class="sep"></div>
     <div class="kv"><span>Te quedará después de estos cobros</span><span class="${left - total < 0 ? 'neg-text' : ''}">${eur(left - total)}</span></div>
   </section>`;
@@ -593,10 +680,11 @@ function viewMonth() {
   if (ui.filterCat && !byCat[ui.filterCat]) ui.filterCat = null;
 
   const budgets = catList('gasto').filter(c => S.budgets[c.id] > 0).map(c => {
-    const spent = byCat[c.id] || 0, b = S.budgets[c.id], over = spent > b;
-    return `<div class="bud"><div class="bud-top"><span>${esc(c.name)}</span><span>${eur(spent)} / ${eur(b)}</span></div>
-      <div class="bar"><div style="width:${Math.min(100, spent / b * 100)}%;background:${over ? 'var(--bad)' : catInfo('gasto', c.id).color}"></div></div>
-      <div class="bud-sub ${over ? 'bad' : ''}">${over ? '⚠ Te has pasado ' + eur(spent - b) : 'Te quedan ' + eur(b - spent)}</div></div>`;
+    const spent = byCat[c.id] || 0, b = S.budgets[c.id], over = spent > b, info = catInfo('gasto', c.id);
+    return `<section class="card bud"><div class="bud-t"><h3>${ico(info.icon, info.color, 'sm')}<span>${esc(c.name)}</span></h3>
+        ${amountHTML(eur(spent), 'bud-v')}<div class="bud-of">de ${eur(b)}</div>
+        <div class="bud-sub ${over ? 'bad' : ''}">${over ? '⚠ Te has pasado ' + eur(spent - b) : 'Te quedan ' + eur(b - spent)}</div></div>
+      ${ring(spent, b, over ? 'var(--bad)' : info.color)}</section>`;
   }).join('');
 
   let list = exp.concat(inc, sav).sort(byDateDesc);
@@ -612,26 +700,41 @@ function viewMonth() {
       + '<div class="sep"></div>';
   }
 
+  // La hucha refleja cómo va el mes.
+  const mood = !(exp.length || inc.length || sav.length) ? 'dormida' : left < 0 ? 'preocupada'
+    : tI > 0 && left >= tI * .2 ? 'feliz' : 'tranquila';
+  const phrase = mood === 'dormida' ? 'Aún no has apuntado nada'
+    : mood === 'preocupada' ? (tE > tI ? 'Has gastado más de lo que ha entrado' : 'Has apartado más de lo que ha entrado')
+    : mood === 'feliz' ? 'Vas muy bien este mes' : left > 0 ? 'Te queda algo de margen' : 'Vas justo este mes';
+
   return `${needsInstall() ? `<div class="note install"><b>Instálala en tu iPhone</b> para que no se borren los datos:
     <ol><li>Pulsa el botón Compartir de Safari</li><li>Elige «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
   ${isAndroidWeb ? `<div class="note install"><b>Instálala en tu móvil</b> para usarla como una app:
     <ol><li>Abre el menú ⋮ de Chrome</li><li>Elige «Instalar app» o «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
   ${periodNav(monthLabel(mk), periodSub(mk))}
-  <div class="stats">${stat('Ingresos', eur(tI))}${stat('Gastos', eur(tE))}${stat('Te queda', eur(left), left < 0 ? 'neg' : 'hl')}</div>
+  <div class="hero month ${eur(left).length > 8 ? 'wide' : ''}">
+    <div class="lbl">Te queda</div>${heroAmount(left)}<p class="sub">${phrase}</p>${piggy(mood)}
+  </div>
+  <div class="stats two">${flow('Ingresos', tI, 'in', 'M12 19V5M6 11l6-6 6 6')}${flow('Gastos', tE, 'out', 'M12 5v14M6 13l6 6 6-6')}</div>
   ${pendingCard(mk, left)}
   ${tS ? `<p class="note">Has pasado ${eur(tS)} a ahorros este mes. Ya está restado de lo que te queda y sumado a tu cuenta de ahorros.</p>` : ''}
   <section class="card"><h2>Gastos por categoría</h2>
     ${cats.length ? `${donut(cats, tE)}<div class="legend">${cats.map(c => `
       <button class="leg ${ui.filterCat === c.id ? 'on' : ''}" data-act="filter" data-id="${esc(c.id)}">
-        <i style="background:${c.color}"></i><span>${esc(c.name)}</span><span class="lv">${eur(c.value)}</span><span class="lp">${pct(c.value, tE)}</span>
+        ${ico(c.icon, c.color, 'ring-c')}<span>${esc(c.name)}</span><span class="lv">${eur(c.value)}</span><span class="lp">${pct(c.value, tE)}</span>
       </button>`).join('')}</div><p class="hint">Toca una categoría para ver solo sus movimientos.</p>`
-      : empty('Aún no hay gastos este mes.')}
+      : empty('Aún no hay gastos este mes.', '🛒', 'Cuando apuntes uno, aquí verás en qué se va.')}
   </section>
-  ${budgets ? `<section class="card"><h2>Presupuestos</h2>${budgets}</section>` : ''}
+  ${budgets ? `<h2 class="sec">Presupuestos</h2>${budgets}` : ''}
   <section class="card"><h2>Movimientos${ui.filterCat ? ' · ' + esc(catInfo('gasto', ui.filterCat).name)
     + ` <button class="link" data-act="filter" data-id="${esc(ui.filterCat)}">Ver todos</button>` : ''}</h2>
-    ${breakdown}${list.length ? `<div class="list">${list.map(rowMov).join('')}</div>` : empty('Pulsa + para apuntar tu primer movimiento.')}
+    ${breakdown}${list.length ? `<div class="list">${list.map(rowMov).join('')}</div>` : empty('Pulsa + para apuntar tu primer movimiento.', '📝')}
   </section>`;
+}
+
+/** Tarjeta de Ingresos o Gastos del mes, con su flecha. */
+function flow(label, cents, cls, arrow) {
+  return `<div class="stat flow ${cls}"><div class="l"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${arrow}"/></svg>${label}</div>${amountHTML(eur(cents), 'v')}</div>`;
 }
 
 function viewYear() {
@@ -660,13 +763,13 @@ function viewYear() {
   </section>
   <section class="card"><h2>Ahorro de cada mes</h2>
     ${barChart({
-      labels, series: [{ name: 'Ahorro', color: '#9085e9', values: rows.map(r => r.A) }], height: 140,
+      labels, series: [{ name: 'Ahorro', color: '#6741D9', values: rows.map(r => r.A) }], height: 140,
       tip: i => `${MESES[i]}\nAhorro ${eurSigned(rows[i].A)}\nAcumulado ${eurSigned(rows[i].acc)}`,
     })}
     <p class="hint">Por debajo de 0, ese mes gastaste más de lo que ingresaste.</p>
   </section>
   <section class="card"><h2>Comparar una categoría</h2>
-    <div class="chips">${catList('gasto').map(c => `<button class="chip ${c.id === cat ? 'on' : ''}" data-act="ycat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="chips">${catList('gasto').map(c => `<button class="chip ${c.id === cat ? 'on' : ''}" data-act="ycat" data-id="${esc(c.id)}">${catIcon(c.id)} ${esc(c.name)}</button>`).join('')}</div>
     ${barChart({
       labels, series: [{ name: ci.name, color: ci.color, values: catVals }], height: 130,
       tip: i => `${MESES[i]}\n${ci.name}: ${eur(catVals[i])}`,
@@ -688,7 +791,7 @@ function axisEurFull(c) { return new Intl.NumberFormat('es-ES', { maximumFractio
 function viewCar() {
   if (S.car.start == null) {
     return `<h1 class="title">Hucha del coche</h1>
-    <section class="card"><h2>Primer paso</h2>
+    <section class="card setup">${carArt()}<h2>Primer paso</h2>
       <p style="margin:0 0 14px;color:var(--text-2)">¿Cuánto dinero hay ahora mismo en la cuenta que usas para el coche? A partir de ahí la app lleva el saldo sola.</p>
       <input id="car-start" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off">
       <label class="field"><span>A fecha de</span><input id="car-date" type="date" value="${today()}"></label>
@@ -699,17 +802,17 @@ function viewCar() {
   const bal = carBalance(), mk = ui.carMonth, st = carStats(mk), y = mk.slice(0, 4);
   const yearly = MES_C.map((_, i) => carStats(`${y}-${pad(i + 1)}`)), ys = carStats(y);
   const list = carMovs(mk).sort(byDateDesc);
-  return `<div class="hero"><div class="lbl">Saldo de la hucha del coche</div>
-      <div class="big ${bal < 0 ? 'neg' : ''}">${eur(bal)}</div>
+  return `<div class="hero fund">${carArt()}<div class="lbl">Saldo de la hucha del coche</div>
+      ${heroAmount(bal)}
       <div class="sub">${bal < 0 ? 'Falta dinero en la cuenta: añade una aportación' : 'Debería coincidir con lo que tienes en esa cuenta'}</div></div>
-    <div class="car-btns">${Object.entries(CAR_KINDS).map(([k, v]) => `<button data-act="addcar" data-kind="${k}"><span>${v.icon}</span>${v.name}</button>`).join('')}</div>
+    <div class="car-btns">${Object.entries(CAR_KINDS).map(([k, v]) => `<button data-act="addcar" data-kind="${k}"><span aria-hidden="true">${v.icon}</span>${v.name}</button>`).join('')}</div>
     ${periodNav(monthLabel(mk), periodSub(mk))}
     <div class="stats">${stat('Gasolina', eur(st.gas))}${stat('BlaBlaCar', eur(st.bla))}${st.net > 0 ? stat('Te costó', eur(st.net), 'neg') : stat('Te sobró', eur(-st.net || 0), 'hl')}</div>
     ${st.apoNom ? `<p class="note">Este mes metiste ${eur(st.apoNom)} de tu nómina. Aparece como gasto de Transporte en tu resumen del mes.</p>` : ''}
     ${st.apoSav ? `<p class="note">Este mes pasaste ${eur(st.apoSav)} desde tus ahorros. Se ha restado de tu cuenta de ahorros.</p>` : ''}
     <section class="card"><h2>Coste neto por mes · ${y}</h2>
       ${barChart({
-        labels: MES_C.map(m => m[0].toUpperCase()), series: [{ name: 'Coste neto', color: PALETTE[2], values: yearly.map(s => s.net) }], height: 140,
+        labels: MES_C.map(m => m[0].toUpperCase()), series: [{ name: 'Coste neto', color: PALETTE[2], values: yearly.map(s => s.net) }], height: 140, active: Number(mk.slice(5)) - 1,
         tip: i => `${MESES[i]}\nGasolina ${eur(yearly[i].gas)}\nBlaBlaCar ${eur(yearly[i].bla)}\n${yearly[i].net > 0 ? 'Te costó ' + eur(yearly[i].net) : 'Te sobró ' + eur(-yearly[i].net)}`,
       })}
       <p class="hint">Gasolina menos BlaBlaCar. Por debajo de 0, BlaBlaCar pagó toda la gasolina y sobró.</p>
@@ -718,14 +821,14 @@ function viewCar() {
       <div class="kv"><span>Dinero tuyo aportado en ${y}</span><span>${eur(ys.apo)}</span></div>
     </section>
     <section class="card"><h2>Movimientos de la hucha</h2>
-      ${list.length ? `<div class="list">${list.map(rowCar).join('')}</div>` : empty('Nada apuntado este mes.')}
+      ${list.length ? `<div class="list">${list.map(rowCar).join('')}</div>` : empty('Nada apuntado este mes.', '⛽', 'Usa los botones de arriba para apuntar algo.')}
     </section>`;
 }
 
 function viewSavings() {
   if (S.savings.start == null) {
     return `<h1 class="title">Ahorros</h1>
-    <section class="card"><h2>Primer paso</h2>
+    <section class="card setup">${piggy('feliz')}<h2>Primer paso</h2>
       <p style="margin:0 0 14px;color:var(--text-2)">¿Cuánto tienes ahora mismo en tu cuenta de ahorros? A partir de ahí la app lleva el saldo sola.</p>
       <input id="sav-start" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off">
       <label class="field"><span>A fecha de</span><input id="sav-date" type="date" value="${today()}"></label>
@@ -742,15 +845,15 @@ function viewSavings() {
     return fundBalance('sav', m === nowMonth ? now : periodRange(m).to);
   });
   const ys = savStats(y), list = savMovs().filter(inPeriod(mk)).sort(byDateDesc);
-  return `<div class="hero"><div class="lbl">Saldo de tu cuenta de ahorros</div>
-      <div class="big ${bal < 0 ? 'neg' : ''}">${eur(bal)}</div>
+  return `<div class="hero fund">${piggy(bal < 0 ? 'preocupada' : 'feliz')}<div class="lbl">Saldo de tu cuenta de ahorros</div>
+      ${heroAmount(bal)}
       <div class="sub">Debería coincidir con lo que tienes en esa cuenta</div></div>
-    <div class="car-btns two">${Object.entries(SAV_KINDS).map(([k, v]) => `<button data-act="addsav" data-kind="${k}"><span>${v.icon}</span>${v.name} dinero</button>`).join('')}</div>
+    <div class="car-btns two">${Object.entries(SAV_KINDS).map(([k, v]) => `<button data-act="addsav" data-kind="${k}"><span aria-hidden="true">${v.icon}</span>${v.name} dinero</button>`).join('')}</div>
     ${periodNav(monthLabel(mk), periodSub(mk))}
     <div class="stats">${stat('Metido', eur(st.dep))}${stat('Sacado', eur(st.ret))}${stat('Variación', eurSigned(st.net), st.net < 0 ? 'neg' : 'hl')}</div>
     <section class="card"><h2>Saldo a final de mes · ${y}</h2>
       ${barChart({
-        labels: MES_C.map(m => m[0].toUpperCase()), series: [{ name: 'Saldo', color: PALETTE[0], values: ends.map(v => v || 0) }], height: 140,
+        labels: MES_C.map(m => m[0].toUpperCase()), series: [{ name: 'Saldo', color: PALETTE[0], values: ends.map(v => v || 0) }], height: 140, active: Number(mk.slice(5)) - 1,
         tip: i => ends[i] == null ? `${MESES[i]}
 Sin datos` : `${MESES[i]}
 Saldo ${eur(ends[i])}
@@ -761,7 +864,7 @@ Metido ${eur(savStats(`${y}-${pad(i + 1)}`).dep)} · Sacado ${eur(savStats(`${y}
       <div class="kv"><span>Variación en ${y}</span><span>${eurSigned(ys.net)}</span></div>
     </section>
     <section class="card"><h2>Movimientos de ahorros</h2>
-      ${list.length ? `<div class="list">${list.map(rowSav).join('')}</div>` : empty('Nada apuntado este mes.')}
+      ${list.length ? `<div class="list">${list.map(rowSav).join('')}</div>` : empty('Nada apuntado este mes.', '🐷', 'Usa los botones de arriba para meter o sacar dinero.')}
     </section>`;
 }
 
@@ -771,7 +874,7 @@ function recCard() {
   return `<section class="card" id="recs"><h2>Suscripciones y gastos fijos</h2>
     <p class="kind-help">Se apuntan solos como gasto el día que toca, con la cantidad que indiques.</p>
     ${list.length ? `<div class="list">${list.map(r => `<button class="row" data-act="editrec" data-id="${esc(r.id)}">
-        <i style="background:${catInfo('gasto', r.category).color}"></i>
+        ${ico(catInfo('gasto', r.category).icon, catInfo('gasto', r.category).color)}
         <div class="rt"><div class="rn">${esc(r.name)}</div>
           <div class="rs">${recEvery(r)} · próximo ${shortDate(recDate(r, r.n))}</div></div>
         <div class="ra">${eur(r.amount)}</div></button>`).join('')}</div>
@@ -787,7 +890,7 @@ function viewSettings() {
   return `<h1 class="title">Ajustes</h1>
   ${recCard()}
   <section class="card"><h2>Presupuesto mensual por categoría</h2>
-    ${catList('gasto').map(c => `<label class="set-row"><i style="background:${catInfo('gasto', c.id).color}"></i><span>${esc(c.name)}</span>
+    ${catList('gasto').map(c => `<label class="set-row">${ico(catIcon(c.id), catInfo('gasto', c.id).color, 'sm')}<span>${esc(c.name)}</span>
       <input data-budget="${esc(c.id)}" inputmode="decimal" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
     <p class="hint">Déjalo vacío si no quieres límite. Se guarda al salir del campo.</p>
   </section>
@@ -820,12 +923,69 @@ function viewSettings() {
   <p class="about">Finanzas ${APP_VERSION} · ${S.movements.length + S.car.movements.length + S.savings.movements.length} movimientos · ${S.recurring.length} suscripciones · tus datos se guardan solo en este móvil</p>`;
 }
 
-function render() {
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let enterTimer;
+
+/**
+ * Pinta la pestaña actual. `enter` ('tab', 'next' o 'prev') activa las animaciones de entrada; solo se pasa al abrir
+ * la app y al cambiar de pestaña o de periodo, nunca al filtrar, editar o volver a la app.
+ */
+function render(enter) {
   const views = { mes: viewMonth, anio: viewYear, coche: viewCar, ahorros: viewSavings, ajustes: viewSettings };
-  $('#view').innerHTML = views[ui.tab]();
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  const view = $('#view');
+  stopCount();
+  clearTimeout(enterTimer);
+  view.className = '';
+  document.body.dataset.tab = ui.tab;
+  $('meta[name="theme-color"]').content = TAB_COLORS[ui.tab];
+  view.innerHTML = views[ui.tab]();
+  const tabs = [...document.querySelectorAll('#tabs button')];
+  tabs.forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  $('#tabs').style.setProperty('--i', tabs.findIndex(b => b.dataset.tab === ui.tab));
   $('#fab').classList.toggle('hidden', ui.tab !== 'mes' && ui.tab !== 'anio');
   hideTip();
+  if (!enter || reducedMotion()) return;
+  void view.offsetWidth; // reinicia la animación si ya estaba puesta
+  view.className = 'enter enter-' + enter;
+  enterTimer = setTimeout(() => { view.className = ''; }, 1100);
+  const hero = $('#view [data-count]');
+  if (hero) countTo(hero, 0);
+}
+
+let counting = null;
+function stopCount() {
+  if (!counting) return;
+  cancelAnimationFrame(counting.frame);
+  clearTimeout(counting.timer);
+  counting.done();
+  counting = null;
+}
+/** Cuenta en ~600 ms desde `from` (céntimos) hasta el valor de `el`. El temporizador asegura el valor final. */
+function countTo(el, from) {
+  stopCount();
+  const to = Number(el.dataset.count);
+  if (from === to || reducedMotion()) return;
+  const show = c => { el.style.setProperty('--w', fitW(eur(c))); el.innerHTML = smallDec(eur(c)); };
+  const job = counting = { done: () => show(to) };
+  let t0;
+  const step = t => {
+    if (t0 === undefined) t0 = t;
+    const p = Math.min(1, (t - t0) / 600);
+    show(p < 1 ? Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))) : to);
+    if (p < 1) job.frame = requestAnimationFrame(step);
+  };
+  show(from);
+  job.frame = requestAnimationFrame(step);
+  job.timer = setTimeout(stopCount, 800);
+}
+
+/** Repinta tras guardar un movimiento: la cifra cuenta desde la anterior y cae una moneda en la hucha. */
+function renderSaved() {
+  const hero = $('#view [data-count]'), before = hero && Number(hero.dataset.count);
+  render();
+  const now = $('#view [data-count]'), pig = $('#view .hero .piggy');
+  if (now && hero) countTo(now, before);
+  if (pig && !reducedMotion()) pig.classList.add('drop');
 }
 
 /* =====================================================================
@@ -876,7 +1036,7 @@ function renderSheet(focus) {
       ${f.type === 'ahorro' ? `<p class="kind-help">Dinero que pasas de la nómina a tu cuenta de ahorros. Se resta de lo que te queda este mes y se suma solo a Ahorros.</p>
       <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">` : `
       <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
-      <div class="chips">${catList(f.type).map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips">${catList(f.type).map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${catIcon(c.id)} ${esc(c.name)}</button>`).join('')}</div>
       ${subList(f.type, f.category).length ? `<p class="sub-label">¿De qué es?</p>
         <div class="chips sub">${subList(f.type, f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${f.type === 'gasto' && (f.category === 'transporte' || f.category === 'coche') ? '<p class="note">¿Es gasolina? Apúntala en la pestaña Coche para que salga de la hucha y no de tus gastos.</p>' : ''}`}`;
@@ -884,7 +1044,7 @@ function renderSheet(focus) {
     body = `<input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
       <div class="seg">${[['mensual', 'Cada mes'], ['anual', 'Cada año']].map(([v, l]) => `<button data-act="ffreq" data-v="${v}" class="${f.freq === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <p class="sub-label">Categoría</p>
-      <div class="chips">${catList('gasto').map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+      <div class="chips">${catList('gasto').map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${catIcon(c.id)} ${esc(c.name)}</button>`).join('')}</div>
       ${subList('gasto', f.category).length ? `<p class="sub-label">¿De qué es?</p>
         <div class="chips sub">${subList('gasto', f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}`;
   } else {
@@ -902,21 +1062,30 @@ function renderSheet(focus) {
   const dateLabel = isRec ? (f.id ? 'Próximo cobro' : 'Primer cobro') : 'Fecha';
   const noteLabel = isRec ? 'Nombre' : 'Nota (opcional)';
   const notePh = isRec ? 'p. ej. Netflix, gimnasio, alquiler' : f.kind === 'mov' ? 'p. ej. compra semanal' : FUNDS[f.kind].placeholder;
-  $('#panel').innerHTML = `<div class="sh-head"><h3>${title}</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
+  const sheet = $('#sheet'), panel = $('#panel'), scroll = panel.scrollTop;
+  const opening = sheet.classList.contains('hidden') || sheet.classList.contains('closing');
+  panel.innerHTML = `<div class="sh-head"><h3>${title}</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
     ${body}
     <label class="field"><span>${noteLabel}</span><input id="f-note" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
     <label class="field"><span>${dateLabel}</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
     ${isRec ? `<p class="hint" style="margin:-4px 0 12px">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}
     <button class="primary" data-act="fsave">${f.id ? 'Guardar cambios' : 'Añadir'}</button>
     ${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}`;
-  $('#sheet').classList.remove('hidden');
-  if (focus) setTimeout(() => $('#f-amount') && $('#f-amount').focus(), 60);
+  clearTimeout(sheetTimer);
+  sheet.classList.remove('hidden', 'closing');
+  panel.scrollTop = opening ? 0 : scroll; // al tocar un chip se repinta sin moverse
+  if (focus) setTimeout(() => ui.form && $('#f-amount') && $('#f-amount').focus({ preventScroll: true }), 60);
 }
 
+let sheetTimer;
 function closeSheet() {
-  ui.form = null;
-  $('#sheet').classList.add('hidden');
+  ui.form = null; // inmediato: la hoja baja después y puede reabrirse mientras tanto
+  const sheet = $('#sheet');
   if (document.activeElement) document.activeElement.blur();
+  clearTimeout(sheetTimer);
+  if (reducedMotion()) return sheet.classList.add('hidden');
+  sheet.classList.add('closing');
+  sheetTimer = setTimeout(() => { sheet.classList.add('hidden'); sheet.classList.remove('closing'); }, 230);
 }
 
 function upsert(arr, item) {
@@ -952,7 +1121,7 @@ function saveForm() {
   persist();
   const shown = ui.tab === 'coche' ? ui.carMonth : ui.tab === 'ahorros' ? ui.savMonth : ui.month;
   closeSheet();
-  render();
+  renderSaved();
   const saved = periodOf(f.date);
   toast(saved === shown || ui.tab === 'anio' ? 'Guardado' : 'Guardado en ' + monthLabel(saved));
 }
@@ -1090,12 +1259,12 @@ function hideTip() {
 }
 
 const ACTIONS = {
-  tab: el => { ui.tab = el.dataset.tab; render(); scrollTo(0, 0); },
+  tab: el => { const changed = ui.tab !== el.dataset.tab; ui.tab = el.dataset.tab; render(changed && 'tab'); scrollTo(0, 0); },
   prev: () => movePeriod(-1),
   next: () => movePeriod(1),
   filter: el => { ui.filterCat = ui.filterCat === el.dataset.id ? null : el.dataset.id; render(); },
   ycat: el => { ui.yearCat = el.dataset.id; render(); },
-  gomonth: el => { ui.month = el.dataset.mk; ui.tab = 'mes'; ui.filterCat = null; render(); scrollTo(0, 0); },
+  gomonth: el => { ui.month = el.dataset.mk; ui.tab = 'mes'; ui.filterCat = null; render('tab'); scrollTo(0, 0); },
   add: () => openMovForm(null),
   edit: el => openMovForm(el.dataset.id),
   addcar: el => openFundForm('car', null, el.dataset.kind),
@@ -1153,7 +1322,7 @@ const ACTIONS = {
   addrec: () => openRecForm(null),
   editrec: el => openRecForm(el.dataset.id),
   ffreq: el => { readForm(); ui.form.freq = el.dataset.v; renderSheet(); },
-  gorecs: () => { ui.tab = 'ajustes'; render(); const c = $('#recs'); if (c) c.scrollIntoView(); },
+  gorecs: () => { ui.tab = 'ajustes'; render('tab'); const c = $('#recs'); if (c) c.scrollIntoView(); },
 };
 
 function movePeriod(d) {
@@ -1161,7 +1330,7 @@ function movePeriod(d) {
   else if (ui.tab === 'anio') ui.year += d;
   else if (ui.tab === 'coche') ui.carMonth = shiftMonth(ui.carMonth, d);
   else if (ui.tab === 'ahorros') ui.savMonth = shiftMonth(ui.savMonth, d);
-  render();
+  render(d > 0 ? 'next' : 'prev');
 }
 
 document.addEventListener('click', e => {
@@ -1222,7 +1391,7 @@ document.addEventListener('keydown', e => {
 window.handleBack = () => {
   if (tipTarget) return hideTip();
   if (ui.form) return closeSheet();
-  if (ui.tab !== 'mes') { ui.tab = 'mes'; return render(); }
+  if (ui.tab !== 'mes') { ui.tab = 'mes'; return render('tab'); }
   if (window.Android) Android.exit();
 };
 
@@ -1247,4 +1416,4 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !ui.form && applyRecurring()) { persist(); render(); }
 });
 
-render();
+render('tab');
