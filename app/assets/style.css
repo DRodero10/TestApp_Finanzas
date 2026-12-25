@@ -224,6 +224,7 @@ button.row:active { background: var(--bg); }
 .seg button { padding: 9px 2px; border-radius: 14px; color: var(--text-2); font-size: 14px; font-weight: 600; }
 .seg button.on { background: var(--accent); color: #fff; font-weight: 700; }
 .primary { width: 100%; background: var(--accent); color: #fff; font-weight: 700; border-radius: 999px; padding: 14px; font-size: 16px; }
+.primary.bad { background: var(--bad); }
 .secondary { width: 100%; background: var(--soft); font-weight: 700; border-radius: 999px; padding: 13px; font-size: 15px; }
 .danger { width: 100%; color: var(--bad); font-weight: 700; padding: 12px; margin-top: 6px; font-size: 14.5px; }
 .btns { display: grid; gap: 8px; }

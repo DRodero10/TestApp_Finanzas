@@ -128,6 +128,8 @@ Forma actual (ver `defaults()` para el detalle):
 - **Importar**: el selector no filtra por tipo, porque algunos Android marcan los `.json` sin tipo y no dejan
   elegirlos. El contenido se valida, se avisa si se descartó algo y se guarda la versión anterior en
   `localStorage['finanzas-antes-de-importar']` para poder deshacer desde Ajustes.
+- **Borrar todos los datos** (`resetAll()`): vuelve a `defaults()` y borra también esa versión anterior. Es definitivo
+  a propósito, por si se deja el móvil a otra persona; por eso pide escribir BORRAR y ofrece exportar antes.
 
 ## 9. Versiones, publicación y flujo de trabajo
 

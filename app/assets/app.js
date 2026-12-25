@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 5;
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -920,6 +920,10 @@ function viewSettings() {
     ${undo ? `<button class="danger" data-act="undoimport">Deshacer la última importación</button>
       <p class="hint" style="margin-top:0">Recupera los datos que tenías antes de importar el ${esc(shortDate(undo.date))}.</p>` : ''}
   </section>
+  <section class="card"><h2>Empezar de cero</h2>
+    <p style="margin:0;color:var(--text-2);font-size:14px">Borra todo lo que has apuntado y deja la app como recién instalada.</p>
+    <button class="danger" data-act="openreset">Borrar todos los datos</button>
+  </section>
   <p class="about">Finanzas ${APP_VERSION} · ${S.movements.length + S.car.movements.length + S.savings.movements.length} movimientos · ${S.recurring.length} suscripciones · tus datos se guardan solo en este móvil</p>`;
 }
 
@@ -1075,6 +1079,35 @@ function renderSheet(focus) {
   sheet.classList.remove('hidden', 'closing');
   panel.scrollTop = opening ? 0 : scroll; // al tocar un chip se repinta sin moverse
   if (focus) setTimeout(() => ui.form && $('#f-amount') && $('#f-amount').focus({ preventScroll: true }), 60);
+}
+
+/** Hoja para borrar todos los datos. Hay que escribir BORRAR porque no se puede deshacer. */
+function openReset() {
+  ui.form = { kind: 'reset' };
+  $('#panel').innerHTML = `<div class="sh-head"><h3>Borrar todos los datos</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
+    <p class="kind-help">Se borrarán de este móvil los movimientos, la hucha del coche, los ahorros, las suscripciones, los presupuestos y los ajustes. <b>No se puede deshacer.</b></p>
+    <p class="kind-help">Si crees que podrías necesitarlos, exporta antes una copia. Las copias que ya hayas exportado no se borran.</p>
+    <button class="secondary" data-act="export" style="margin-bottom:14px">Exportar copia</button>
+    <label class="field"><span>Escribe BORRAR para confirmar</span><input id="reset-word" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <button class="primary bad" data-act="resetall">Borrar todo</button>`;
+  clearTimeout(sheetTimer);
+  $('#sheet').classList.remove('hidden', 'closing');
+  $('#panel').scrollTop = 0;
+}
+
+function resetAll() {
+  if ($('#reset-word').value.trim().toUpperCase() !== 'BORRAR') return toast('Escribe BORRAR para confirmar');
+  const clean = defaults();
+  if (!store.save(JSON.stringify(clean))) return toast('No se pudieron borrar los datos. Inténtalo de nuevo.');
+  store.clearUndo(); // la copia previa a una importación también contiene datos
+  S = clean;
+  periodCache = null;
+  closeSheet();
+  Object.assign(ui, { tab: 'mes', month: curMonth(), year: Number(today().slice(0, 4)), carMonth: curMonth(), savMonth: curMonth(),
+    yearCat: 'super', filterCat: null });
+  render('tab');
+  scrollTo(0, 0);
+  toast('Datos borrados');
 }
 
 let sheetTimer;
@@ -1309,6 +1342,8 @@ const ACTIONS = {
   },
   export: exportBackup,
   import: importBackup,
+  openreset: openReset,
+  resetall: resetAll,
   undoimport: () => {
     const undo = store.loadUndo(), d = undo && parseJson(undo.json);
     if (!d) return toast('No hay nada que deshacer');
@@ -1384,7 +1419,7 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && ui.form && e.target.tagName === 'INPUT') { e.preventDefault(); saveForm(); }
+  if (e.key === 'Enter' && ui.form && e.target.tagName === 'INPUT') { e.preventDefault(); if (ui.form.kind === 'reset') resetAll(); else saveForm(); }
 });
 
 /** Botón atrás de Android: cierra lo que haya abierto antes de salir. */
