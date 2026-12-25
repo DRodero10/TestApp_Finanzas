@@ -7,11 +7,11 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#FFF1F5",
+  "background_color": "#C4265E",
   "theme_color": "#C4265E",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icon-hucha-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-hucha-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-hucha-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

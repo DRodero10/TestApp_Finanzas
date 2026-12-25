@@ -1,11 +1,12 @@
 'use strict';
 // Lets the iPhone version open without connection. Network first, so a new version arrives as soon as there is
 // connection; the cached copy is used when offline. The data is not here: it lives in the phone's localStorage.
-const CACHE = 'finanzas-v10';
-const FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+const CACHE = 'finanzas-v11';
+const FILES = ['./', './index.html', './style.css?v=2.2', './app.js?v=2.2', './manifest.webmanifest', './icon-hucha-180.png', './icon-hucha-192.png', './icon-hucha-512.png', './icon-hucha-maskable-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser cache (GitHub Pages: max-age=600), so no file of an older version is stored.
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(url => new Request(url, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -24,6 +25,7 @@ self.addEventListener('fetch', e => {
         caches.open(CACHE).then(c => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
+      // Only this version's cache: an older one must never answer.
+      .catch(() => caches.open(CACHE).then(c => c.match(e.request, { ignoreSearch: true }).then(r => r || c.match('./index.html'))))
   );
 });

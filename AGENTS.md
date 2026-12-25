@@ -31,7 +31,8 @@ app/assets/            ← LA APP (es lo único que se publica)
   style.css            Estilos (tema claro único, un color por pestaña)
   sw.js                Service worker: funcionamiento sin conexión
   manifest.webmanifest Manifiesto PWA
-  icon-*.png           Iconos
+  icon-*.png           Iconos (cambian de nombre cuando cambia el dibujo, para que Android los renueve)
+  splash/              Imágenes de carga de iPhone (apple-touch-startup-image)
 .github/workflows/pages.yml   Publica app/assets en GitHub Pages en cada push a main
 app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo (ver §10)
 ```
@@ -57,11 +58,24 @@ Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
    `render()` lo pinta. No hay framework: se vuelve a pintar la vista entera tras cada cambio. Por eso las
    animaciones de entrada solo se activan con `render('tab'|'next'|'prev')` (abrir la app, cambiar de pestaña o de
    periodo); `renderSaved()` anima la cifra y la moneda tras guardar. Con `prefers-reduced-motion` no se anima nada.
-9. **Formularios**: una única hoja inferior (`renderSheet`) para todos los tipos de alta (`ui.form.kind`:
-   `mov`, `car`, `sav`, `rec`).
+9. **Formularios**: una única hoja inferior para todos los tipos de alta (`ui.form.kind`: `mov`, `car`, `sav`,
+   `rec`, pintados por `renderSheet`) y para borrar los datos (`reset`). `showSheet` la monta en tres zonas:
+   cabecera y botón principal siempre visibles y `.sh-body` con scroll (ver «Teclado y hoja»).
 10. **Copias de seguridad**: exportar e importar JSON.
 11. **Eventos**: delegación. Los elementos llevan `data-act="nombre"` y el objeto `ACTIONS` tiene la función de
     cada acción. **No uses manejadores en línea (`onclick=`)**: la CSP los bloquea.
+
+**Teclado y hoja** (no romper): `#sheet` ocupa solo la zona visible (variables `--vvt`/`--vvh` que
+`fitViewport()` saca de `window.visualViewport`). En Android el teclado encoge la ventana
+(`interactive-widget=resizes-content`); en iPhone solo cambia `visualViewport`, así que hay que probar los dos casos.
+Con el teclado abierto `body.kb` compacta la hoja y oculta pestañas y botón +. El modo compacto no debe cambiar al
+perder el foco (se movería el botón en mitad de la pulsación); lo quita el evento `resize`. Con la hoja abierta la
+página de detrás queda fija (`lockScroll()`/`unlockScroll()`). Los campos usan al menos 16px para que iPhone no haga
+zoom.
+
+**Pantalla de carga**: `#splash` (en `index.html`, solo CSS) tiene una animación de salida llamada `splash-out`.
+Mientras, `app.js` pinta sin animar y, cuando empieza esa salida, repite con `render('tab')` si no se ha tocado nada.
+Si cambias el nombre de la animación, cámbialo en los dos sitios.
 
 **Aspecto**: cada pestaña define `--accent`, `--soft` y `--bg` con `body[data-tab=...]` en `style.css`; `TAB_COLORS`
 en `app.js` repite los `--accent` para `theme-color`. El texto sobre `--accent` es blanco (contraste de 4,5:1 o más).
@@ -75,8 +89,8 @@ Forma actual (ver `defaults()` para el detalle):
   version, categories: { gasto: [...], ingreso: [...] },   // categorías con subtipos opcionales (subs)
   movements: [{ id, type: 'gasto'|'ingreso', amount, category, sub?, date: 'YYYY-MM-DD', note, created, rec? }],
   car:     { start, startDate, movements: [{ id, kind, amount, date, note, created, src? }] },
-  savings: { start, startDate, movements: [...] },
-  recurring: [{ id, name, amount, category, sub?, freq: 'mensual'|'anual', start, n, created }],
+  savings: { start, startDate, movements: [...] },   // una retirada puede llevar rec (cobro de suscripción)
+  recurring: [{ id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual', start, n, created }],
   budgets: { categoryId: céntimos }, settings: { monthMode, payCutoff }, lastExport
 }
 ```
@@ -87,7 +101,8 @@ Forma actual (ver `defaults()` para el detalle):
 3. Añade el campo nuevo a `defaults()` y su validación a `sanitize()`. **Un campo que `sanitize()` no conoce se
    descarta.**
 4. Los movimientos antiguos sin un campo nuevo deben seguir comportándose como antes (por ejemplo, `carSrc()` y
-   `savSrc()` dan un valor por defecto cuando falta `src`).
+   `savSrc()` y `recSrc()` dan un valor por defecto cuando falta `src`). El formato actual es el 6 (añadió el origen
+   de las suscripciones).
 
 ## 6. Reglas de negocio y por qué
 
@@ -103,8 +118,11 @@ Forma actual (ver `defaults()` para el detalle):
   Una nómina cobrada a partir del día `payCutoff` cuenta para el mes siguiente. Si un mes no tiene nómina, empieza
   el día 1. Así los retrasos en el pago alargan el mes solos. Solo marcan el inicio los ingresos de categoría
   `nomina`. El modo "calendario" (meses naturales) se puede elegir en Ajustes y no altera ningún dato.
-- **Suscripciones** (`recurring`): cada cobro se guarda como un gasto normal con `rec: id`, para que cuente,
-  se pueda editar o borrar uno a uno y entre en las copias. `n` es cuántos cobros se han apuntado ya; el cobro `k`
+- **Suscripciones** (`recurring`): cada cobro se guarda como un movimiento con `rec: id`, para que cuente,
+  se pueda editar o borrar uno a uno y entre en las copias. Según `src`, de dónde se cobra: `nomina` (o sin campo) es
+  un gasto normal del mes; `ahorros` es una retirada en `savings.movements`, que no cuenta como gasto ni resta en
+  «Te quedará después de estos cobros», y requiere tener creada la cuenta de ahorros. Cambiar el origen solo afecta a
+  los cobros siguientes y no toca el calendario. `n` es cuántos cobros se han apuntado ya; el cobro `k`
   cae en `recDate(r, k)`. Los días que no existen en un mes caen en su último día. `applyRecurring()` se ejecuta
   al abrir la app y al volver a ella, y apunta también los cobros de días en que no se abrió. Cambiar solo la
   cantidad mantiene el calendario; cambiar la fecha o la frecuencia lo reinicia desde esa fecha.
@@ -136,7 +154,10 @@ Forma actual (ver `defaults()` para el detalle):
 **En cada cambio que se publique:**
 1. Sube `APP_VERSION` en `app.js` (se ve al final de Ajustes).
 2. Cambia el nombre de `CACHE` en `sw.js` (`finanzas-vN`) para que el service worker renueve los archivos.
-3. Si cambia la forma de los datos, sigue §5.
+3. Pon el mismo número que `APP_VERSION` en los `?v=` de `style.css` y `app.js`, en `index.html` y en `FILES` de `sw.js`.
+   GitHub Pages deja los archivos 10 minutos en la caché del navegador y, sin esto, el `index.html` nuevo podría
+   cargar o guardar un `app.js` o un `style.css` viejos.
+4. Si cambia la forma de los datos, sigue §5.
 
 **Service worker**: estrategia de red primero con `cache: 'no-cache'`. Con conexión siempre llega la última
 versión; sin conexión se usa la copia guardada.

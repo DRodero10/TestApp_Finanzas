@@ -33,7 +33,8 @@ body[data-tab="mes"], body[data-tab="anio"] { padding-bottom: calc(134px + env(s
 body::before { content: ""; position: fixed; left: 0; right: 0; top: 0; height: env(safe-area-inset-top); background: var(--accent); z-index: 25; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: transform .15s; }
 button:active { transform: scale(.96); }
-input { font: inherit; color: var(--text); -webkit-user-select: text; user-select: text; }
+/* Los campos, a 16px como mínimo: con menos, iPhone hace zoom al enfocarlos. */
+input { font: inherit; font-size: 16px; color: var(--text); -webkit-user-select: text; user-select: text; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 
@@ -204,6 +205,8 @@ button.row:active { background: var(--bg); }
 .kv { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .kv span:first-child { color: var(--text-2); }
 .kv span:last-child { font-weight: 700; white-space: nowrap; }
+.kv.of { padding-top: 0; font-size: 12.5px; }
+.kv.of span:first-child { color: var(--muted); }
 .sep { border-top: 1px solid var(--line); margin: 8px 0 4px; }
 .chips.sub { margin-top: -4px; padding-left: 10px; border-left: 3px solid var(--soft); }
 .chips.sub .chip { padding: 6px 11px; font-size: 13px; }
@@ -228,30 +231,71 @@ button.row:active { background: var(--bg); }
 .secondary { width: 100%; background: var(--soft); font-weight: 700; border-radius: 999px; padding: 13px; font-size: 15px; }
 .danger { width: 100%; color: var(--bad); font-weight: 700; padding: 12px; margin-top: 6px; font-size: 14.5px; }
 .btns { display: grid; gap: 8px; }
-.set-row { overflow-wrap: anywhere; display: grid; grid-template-columns: 32px minmax(0, 1fr) 100px 12px; align-items: center; gap: 8px; padding: 5px 0; }
-.set-row input { padding: 7px 10px; text-align: right; }
+.set-row { overflow-wrap: anywhere; display: grid; grid-template-columns: 32px minmax(0, 1fr) 108px 12px; align-items: center; gap: 8px; padding: 5px 0; }
+.set-row input { padding: 7px 8px; text-align: right; }
 .set-row.plain { grid-template-columns: minmax(0, 1fr) 64px 0; font-size: 14px; color: var(--text-2); }
 .set-row em { font-style: normal; color: var(--muted); }
 .about { text-align: center; color: var(--muted); font-size: 12px; margin: 18px 0; }
 
 /* ---------- Hoja inferior ---------- */
-#sheet { position: fixed; inset: 0; z-index: 30; }
-.backdrop { position: absolute; inset: 0; background: rgba(43, 27, 61, .45); animation: fade .2s; }
+/* #sheet ocupa solo la zona visible (app.js pone --vvt y --vvh), así el teclado nunca tapa el panel. */
+#sheet { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); z-index: 30; }
+/* El fondo cubre de más por arriba y por abajo para que no queden huecos mientras sale el teclado. */
+.backdrop { position: fixed; left: 0; right: 0; top: -50vh; bottom: -50vh; background: rgba(43, 27, 61, .45); animation: fade .2s; touch-action: none; }
 /* La sombra blanca tapa el hueco que dejaría el rebote del muelle. */
-.panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 92vh; overflow-y: auto; background: var(--card);
-  border-radius: var(--r-hero) var(--r-hero) 0 0; padding: 10px 16px calc(18px + env(safe-area-inset-bottom));
+.panel { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column;
+  max-height: calc(100% - max(28px, env(safe-area-inset-top) + 8px)); background: var(--card);
+  border-radius: var(--r-hero) var(--r-hero) 0 0; padding-top: 10px;
   max-width: 640px; margin: 0 auto; box-shadow: 0 40px 0 var(--card); animation: up .42s cubic-bezier(.3, 1.18, .5, 1); }
-.panel::before { content: ""; display: block; width: 44px; height: 5px; border-radius: 3px; background: #dcd3e2; margin: 0 auto 8px; }
+.panel::before { content: ""; flex: none; width: 44px; height: 5px; border-radius: 3px; background: #dcd3e2; margin: 0 auto 8px; }
 #sheet.closing { pointer-events: none; }
 #sheet.closing .panel { animation: down .22s ease-in forwards; }
 #sheet.closing .backdrop { animation: fade .22s reverse forwards; }
 @keyframes up { from { transform: translateY(100%); } }
 @keyframes down { to { transform: translateY(100%); } }
 @keyframes fade { from { opacity: 0; } }
-.sh-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+/* Tres zonas: la cabecera y el pie (botón principal) siempre a la vista; lo de en medio se desplaza. */
+.sh-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px; margin-bottom: 10px; }
 .sh-head h3 { margin: 0; font-size: 20px; font-weight: 800; }
-.x { flex: none; width: 40px; height: 40px; border-radius: 20px; background: var(--bg); color: var(--text-2); font-size: 17px; }
+.sh-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px 4px; }
+.sh-body > :last-child { margin-bottom: 4px; }
+.sh-foot { flex: none; display: flex; gap: 8px; border-top: 1px solid var(--line);
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); }
+.sh-foot .primary { flex: 1; min-width: 0; min-height: 50px; padding: 12px; }
+.sh-foot .danger { flex: none; width: auto; margin: 0; padding: 0 18px; border-radius: 999px; background: var(--bg); }
+.x { flex: none; width: 44px; height: 44px; border-radius: 22px; background: var(--bg); color: var(--text-2); font-size: 17px; }
 .kind-help { font-size: 13px; color: var(--text-2); margin: -4px 0 12px; }
+.panel .seg button, .panel .chip, .panel .field input, .panel .secondary { min-height: 44px; }
+/* Sin esto, el campo de fecha de iPhone se sale o se queda más bajo que los demás. */
+.field input[type=date] { display: block; -webkit-appearance: none; appearance: none; min-height: 44px; }
+.field input[type=date]::-webkit-date-and-time-value { text-align: left; }
+
+/* La página de detrás no se mueve con la hoja abierta (app.js guarda la posición en body.style.top). */
+body.sheet-open { position: fixed; left: 0; right: 0; overflow: hidden; }
+
+/* ---------- Teclado abierto ---------- */
+.kb #tabs, .kb #fab { display: none; }
+.kb .panel { max-height: calc(100% - max(6px, env(safe-area-inset-top) - var(--vvt, 0px))); padding-top: 6px; border-radius: 22px 22px 0 0;
+  box-shadow: 0 50vh 0 var(--card); }
+.kb .panel::before { height: 4px; margin-bottom: 3px; }
+.kb .sh-head { margin-bottom: 4px; }
+.kb .sh-head h3 { font-size: 16px; }
+.kb .x { width: 36px; height: 36px; font-size: 15px; }
+.kb .sh-foot { padding: 6px 16px; }
+.kb .sh-foot .primary { min-height: 40px; padding: 8px; }
+.kb .panel .seg { margin-bottom: 6px; padding: 3px; }
+.kb .panel .seg button, .kb .panel .chip, .kb .panel .field input, .kb .panel .secondary { min-height: 36px; }
+.kb .panel .seg button { padding: 4px 2px; }
+.kb .panel .amount { font-size: 26px; padding: 4px 10px; margin-bottom: 8px; border-radius: 16px; }
+.kb .panel .chips { gap: 5px; margin-bottom: 8px; }
+.kb .panel .chips.sub { margin-top: -2px; }
+.kb .panel .chip { padding: 4px 10px; font-size: 13px; }
+.kb .panel .sub-label { margin: 0 0 4px; font-size: 12px; }
+.kb .panel .field { margin-bottom: 8px; }
+.kb .panel .field > span { margin-bottom: 2px; font-size: 12px; }
+.kb .panel .field input { padding-top: 4px; padding-bottom: 4px; }
+/* Las explicaciones vuelven al cerrar el teclado; en «Borrar todos los datos» no se esconden. */
+.kb .panel:not([data-kind=reset]) :is(.kind-help, .note) { display: none; }
 
 /* ---------- Navegación ---------- */
 #tabs { position: fixed; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 10; width: calc(100% - 20px); max-width: 608px;
@@ -276,6 +320,8 @@ button.row:active { background: var(--bg); }
   white-space: pre-line; animation: pop .16s ease-out; }
 #toast { left: 50%; transform: translateX(-50%); bottom: calc(158px + env(safe-area-inset-bottom)); z-index: 50; border-radius: 999px;
   padding: 10px 18px; font-size: 14px; font-weight: 600; width: max-content; max-width: 86vw; text-align: center; animation: toast .25s ease-out; }
+/* Con la hoja o el teclado abiertos, el aviso sale arriba de la zona visible: no tapa el botón ni queda bajo el teclado. */
+body:is(.sheet-open, .kb) #toast { top: calc(var(--vvt, 0px) + 8px + env(safe-area-inset-top)); bottom: auto; }
 @keyframes pop { from { opacity: 0; transform: scale(.9); } }
 @keyframes toast { from { opacity: 0; transform: translate(-50%, 10px); } }
 
@@ -303,8 +349,9 @@ button.row:active { background: var(--bg); }
   .leg > span:not(.ico, .lv, .lp) { grid-row: 1 / 3; }
   .leg .lv { grid-column: 3; text-align: right; }
   .leg .lp { grid-column: 3; font-size: 12px; }
-  .set-row { grid-template-columns: 32px minmax(0, 1fr) 82px 10px; gap: 6px; }
-  .set-row:not(.plain) input { padding-left: 5px; padding-right: 5px; }
+  .set-row { grid-template-columns: 32px minmax(0, 1fr) 92px 10px; gap: 5px; }
+  .set-row:not(.plain) input { padding-left: 4px; padding-right: 4px; }
+  .seg button { font-size: 12.5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

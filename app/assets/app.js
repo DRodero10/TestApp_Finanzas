@@ -7,8 +7,8 @@
    ===================================================================== */
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
-const SCHEMA = 5;
-const APP_VERSION = '2.1';
+const SCHEMA = 6;
+const APP_VERSION = '2.2';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -45,7 +45,9 @@ const SAV_KINDS = {
  * De dónde sale el dinero que entra en una cuenta aparte (campo `src` del movimiento).
  * - Aportación a la hucha del coche: de la nómina (gasto de Transporte del mes) o de ahorros (se resta de ahorros).
  * - Dinero metido en ahorros: de la nómina (se resta de lo que te queda del mes) o de fuera (no cuenta en el mes).
- * Los movimientos antiguos no tienen `src` y conservan cómo se contaban antes.
+ * - Suscripción (campo `src` de cada elemento de `recurring`): de la nómina (cada cobro es un gasto) o de ahorros
+ *   (cada cobro es una retirada de la cuenta de ahorros).
+ * Los movimientos y suscripciones antiguos no tienen `src` y conservan cómo se contaban antes.
  */
 const SOURCES = {
   aportacion: {
@@ -56,9 +58,14 @@ const SOURCES = {
     nomina: { name: 'De la nómina', help: 'Se resta de lo que te queda este mes.' },
     fuera:  { name: 'De otro sitio', help: 'No cuenta en el mes (p. ej. un regalo o los intereses del banco).' },
   },
+  suscripcion: {
+    nomina:  { name: 'De la nómina', help: 'Cuenta como gasto del mes en su categoría.' },
+    ahorros: { name: 'De ahorros', help: 'Se resta de tu cuenta de ahorros y no cuenta como gasto del mes.' },
+  },
 };
 const carSrc = m => m.src || 'nomina';
 const savSrc = m => m.src || 'fuera';
+const recSrc = r => r.src || 'nomina';
 
 /** Las dos cuentas aparte (hucha del coche y ahorros) comparten formulario; esto dice cuál es cuál. */
 const FUNDS = {
@@ -98,9 +105,10 @@ function defaults() {
     },
     movements: [],                                   // {id, type:'gasto'|'ingreso', amount, category, sub?, date:'YYYY-MM-DD', note, created}
     car: { start: null, startDate: null, movements: [] }, // movements: {id, kind, amount, date, note, created}
-    savings: { start: null, startDate: null, movements: [] }, // igual que car, con kind 'deposito' | 'retirada'
-    // Suscripciones y gastos fijos: {id, name, amount, category, sub?, freq: 'mensual'|'anual', start: fecha del
-    // primer cobro, n: cobros ya apuntados, created}. Cada cobro se apunta como un gasto normal con `rec: id`.
+    savings: { start: null, startDate: null, movements: [] }, // igual que car, con kind 'deposito' | 'retirada' y rec?
+    // Suscripciones y gastos fijos: {id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual',
+    // start: fecha del primer cobro, n: cobros ya apuntados, created}. Cada cobro lleva `rec: id` y se apunta como un
+    // gasto normal o, si se cobra de ahorros, como una retirada en `savings.movements`.
     recurring: [],
     budgets: {},                                     // {categoryId: céntimos al mes}
     // monthMode: 'calendario' (del 1 al último día) o 'nomina' (cada mes empieza el día que cobras la nómina).
@@ -120,11 +128,13 @@ function migrate(d) {
   d.settings = Object.assign(base.settings, d.settings);
   // v4: quien ya usaba la app pasa a meses según nómina (lo pidió así); una instalación nueva empieza en calendario.
   if (d.version && d.version < 4 && d.movements.length) d.settings.monthMode = 'nomina';
+  // v6: las suscripciones pueden cobrarse de ahorros (`src`). No hay nada que convertir: sin `src` es de la nómina.
   if (!d.version || d.version < 2) {
     // v2: nuevas categorías (Gastos del piso, Coche, Seguros) con tipos. Se toma la lista nueva y se conserva
     // al final cualquier categoría que no esté en ella; los movimientos no cambian.
     const known = new Set(base.categories.gasto.map(c => c.id));
-    d.categories.gasto = base.categories.gasto.concat(d.categories.gasto.filter(c => !known.has(c.id)));
+    const old = Array.isArray(d.categories.gasto) ? d.categories.gasto : [];
+    d.categories.gasto = base.categories.gasto.concat(old.filter(c => c && !known.has(c.id)));
   }
   d.version = SCHEMA;
   return sanitize(d, base);
@@ -174,7 +184,12 @@ function cleanFund(f, kinds, srcs) {
   return {
     start: ok ? start : null,
     startDate: ok ? startDate : null,
-    movements: (Array.isArray(f && f.movements) ? f.movements : []).map(m => cleanEntry(m, { kind: kinds, src: srcs })).filter(Boolean),
+    movements: (Array.isArray(f && f.movements) ? f.movements : []).map(m => {
+      const c = cleanEntry(m, { kind: kinds, src: srcs });
+      // Las retiradas que son cobros de una suscripción conservan el vínculo (solo existen en ahorros).
+      if (c && c.kind === 'retirada' && typeof m.rec === 'string' && ID_RE.test(m.rec)) c.rec = m.rec;
+      return c;
+    }).filter(Boolean),
   };
 }
 
@@ -198,6 +213,7 @@ function sanitize(d, base) {
     const out = { id: r.id, name: cleanText(r.name, 40) || 'Suscripción', amount, category: cat.id, freq: r.freq, start,
       n: Number.isInteger(n) && n >= 0 && n < 10000 ? n : 0, created: Number(r.created) || 0 };
     if ((cat.subs || []).some(x => x.id === r.sub)) out.sub = r.sub;
+    if (Object.keys(SOURCES.suscripcion).includes(r.src)) out.src = r.src;
     return out;
   }).filter(Boolean);
   const budgets = {};
@@ -364,7 +380,10 @@ function recDate(r, k) {
   const y = y0 + Math.floor(t / 12), m = (t % 12) + 1;
   return `${y}-${pad(m)}-${pad(Math.min(day, daysIn(y, m)))}`;
 }
-/** Apunta como gasto cada cobro que ya ha llegado (hasta hoy, también los de días sin abrir la app). Devuelve cuántos. */
+/**
+ * Apunta cada cobro que ya ha llegado (hasta hoy, también los de días sin abrir la app): un gasto o, si se cobra de
+ * ahorros, una retirada. Devuelve cuántos.
+ */
 function applyRecurring() {
   const now = today();
   let made = 0;
@@ -372,8 +391,9 @@ function applyRecurring() {
     for (let guard = 0; guard < 600; guard++) {
       const date = recDate(r, r.n);
       if (date > now) break;
-      S.movements.push(Object.assign({ id: uid(), type: 'gasto', category: r.category, amount: r.amount, date, note: r.name,
-        created: Date.now(), rec: r.id }, r.sub ? { sub: r.sub } : {}));
+      const charge = { id: uid(), amount: r.amount, date, note: r.name, created: Date.now(), rec: r.id };
+      if (recSrc(r) === 'ahorros') S.savings.movements.push(Object.assign(charge, { kind: 'retirada' }));
+      else S.movements.push(Object.assign(charge, { type: 'gasto', category: r.category }, r.sub ? { sub: r.sub } : {}));
       r.n++;
       made++;
     }
@@ -647,13 +667,15 @@ function rowCar(m) {
 
 function rowSav(m) {
   const k = SAV_KINDS[m.kind];
-  const name = m.carLink ? 'Pasado a la hucha del coche' : k.sign < 0 ? 'Sacado de ahorros'
+  const name = m.carLink ? 'Pasado a la hucha del coche' : m.rec ? 'Suscripción' : k.sign < 0 ? 'Sacado de ahorros'
     : savSrc(m) === 'nomina' ? 'Metido desde la nómina' : 'Metido en ahorros';
-  const icon = m.carLink ? '🚗' : k.sign < 0 ? '💸' : savSrc(m) === 'nomina' ? '💼' : '🎁';
+  // Un cobro de suscripción lleva el icono de su categoría mientras la suscripción exista.
+  const r = m.rec && S.recurring.find(x => x.id === m.rec);
+  const icon = m.carLink ? '🚗' : m.rec ? (r ? catIcon(r.category) : '🔁') : k.sign < 0 ? '💸' : savSrc(m) === 'nomina' ? '💼' : '🎁';
   return `<button class="row" data-act="${m.carLink ? 'editcar' : 'editsav'}" data-id="${esc(m.id)}">
     ${ico(icon, k.sign > 0 ? 'var(--pos)' : 'var(--accent)')}
     <div class="rt"><div class="rn">${name}</div>
-      <div class="rs">${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
+      <div class="rs">${m.rec ? '🔁 ' : ''}${shortDate(m.date)}${m.note ? ' · ' + esc(m.note) : ''}</div></div>
     <div class="ra ${k.sign > 0 ? 'pos' : ''}">${k.sign > 0 ? '+' : '−'}${eur(m.amount)}</div></button>`;
 }
 
@@ -661,12 +683,13 @@ function pendingCard(mk, left) {
   if (mk < curMonth()) return '';
   const pend = pendingCharges(mk);
   if (!pend.length) return '';
-  const total = pend.reduce((t, p) => t + p.r.amount, 0);
+  // Los que se cobran de ahorros no restan de lo que te queda del mes.
+  const fromPay = pend.filter(p => recSrc(p.r) === 'nomina'), total = fromPay.reduce((t, p) => t + p.r.amount, 0);
   return `<section class="card"><h2>Cobros fijos pendientes <button class="link" data-act="gorecs">Gestionar</button></h2>
     <div class="list">${pend.map(p => `<div class="row static">${ico(catInfo('gasto', p.r.category).icon, catInfo('gasto', p.r.category).color)}
-      <div class="rt"><div class="rn">${esc(p.r.name)}</div><div class="rs">🔁 ${shortDate(p.date)}</div></div><div class="ra">${eur(p.r.amount)}</div></div>`).join('')}</div>
-    <div class="sep"></div>
-    <div class="kv"><span>Te quedará después de estos cobros</span><span class="${left - total < 0 ? 'neg-text' : ''}">${eur(left - total)}</span></div>
+      <div class="rt"><div class="rn">${esc(p.r.name)}</div><div class="rs">🔁 ${shortDate(p.date)}${recSrc(p.r) === 'ahorros' ? ' · de ahorros' : ''}</div></div><div class="ra">${eur(p.r.amount)}</div></div>`).join('')}</div>
+    ${fromPay.length ? `<div class="sep"></div>
+    <div class="kv"><span>Te quedará después de estos cobros</span><span class="${left - total < 0 ? 'neg-text' : ''}">${eur(left - total)}</span></div>` : ''}
   </section>`;
 }
 
@@ -793,7 +816,7 @@ function viewCar() {
     return `<h1 class="title">Hucha del coche</h1>
     <section class="card setup">${carArt()}<h2>Primer paso</h2>
       <p style="margin:0 0 14px;color:var(--text-2)">¿Cuánto dinero hay ahora mismo en la cuenta que usas para el coche? A partir de ahí la app lleva el saldo sola.</p>
-      <input id="car-start" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off">
+      <input id="car-start" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off">
       <label class="field"><span>A fecha de</span><input id="car-date" type="date" value="${today()}"></label>
       <button class="primary" data-act="carsetup">Empezar</button>
     </section>
@@ -830,7 +853,7 @@ function viewSavings() {
     return `<h1 class="title">Ahorros</h1>
     <section class="card setup">${piggy('feliz')}<h2>Primer paso</h2>
       <p style="margin:0 0 14px;color:var(--text-2)">¿Cuánto tienes ahora mismo en tu cuenta de ahorros? A partir de ahí la app lleva el saldo sola.</p>
-      <input id="sav-start" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off">
+      <input id="sav-start" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off">
       <label class="field"><span>A fecha de</span><input id="sav-date" type="date" value="${today()}"></label>
       <button class="primary" data-act="savsetup">Empezar</button>
     </section>
@@ -870,17 +893,19 @@ Metido ${eur(savStats(`${y}-${pad(i + 1)}`).dep)} · Sacado ${eur(savStats(`${y}
 
 function recCard() {
   const list = S.recurring.slice().sort((a, b) => recDate(a, a.n).localeCompare(recDate(b, b.n)));
-  const monthly = sum(S.recurring.filter(r => r.freq === 'mensual')), yearly = sum(S.recurring.filter(r => r.freq === 'anual'));
+  const total = (freq, savOnly) => sum(S.recurring.filter(r => r.freq === freq && (!savOnly || recSrc(r) === 'ahorros')));
+  const monthly = total('mensual'), yearly = total('anual'), monthlySav = total('mensual', true), yearlySav = total('anual', true);
+  const fromSav = c => c ? `<div class="kv of"><span>de ello, sale de ahorros</span><span>${eur(c)}</span></div>` : '';
   return `<section class="card" id="recs"><h2>Suscripciones y gastos fijos</h2>
-    <p class="kind-help">Se apuntan solos como gasto el día que toca, con la cantidad que indiques.</p>
+    <p class="kind-help">Se apuntan solos el día que toca, con la cantidad que indiques: como gasto o, si se cobran de ahorros, como dinero sacado de esa cuenta.</p>
     ${list.length ? `<div class="list">${list.map(r => `<button class="row" data-act="editrec" data-id="${esc(r.id)}">
         ${ico(catInfo('gasto', r.category).icon, catInfo('gasto', r.category).color)}
         <div class="rt"><div class="rn">${esc(r.name)}</div>
-          <div class="rs">${recEvery(r)} · próximo ${shortDate(recDate(r, r.n))}</div></div>
+          <div class="rs">${recEvery(r)} · próximo ${shortDate(recDate(r, r.n))}${recSrc(r) === 'ahorros' ? ' · de ahorros' : ''}</div></div>
         <div class="ra">${eur(r.amount)}</div></button>`).join('')}</div>
       <div class="sep"></div>
-      ${monthly ? `<div class="kv"><span>Total al mes</span><span>${eur(monthly)}</span></div>` : ''}
-      ${yearly ? `<div class="kv"><span>Total anual (pagos una vez al año)</span><span>${eur(yearly)}</span></div>` : ''}` : ''}
+      ${monthly ? `<div class="kv"><span>Total al mes</span><span>${eur(monthly)}</span></div>${fromSav(monthlySav)}` : ''}
+      ${yearly ? `<div class="kv"><span>Total anual (pagos una vez al año)</span><span>${eur(yearly)}</span></div>${fromSav(yearlySav)}` : ''}` : ''}
     <button class="secondary" data-act="addrec" style="margin-top:10px">+ Añadir suscripción o gasto fijo</button>
   </section>`;
 }
@@ -891,16 +916,16 @@ function viewSettings() {
   ${recCard()}
   <section class="card"><h2>Presupuesto mensual por categoría</h2>
     ${catList('gasto').map(c => `<label class="set-row">${ico(catIcon(c.id), catInfo('gasto', c.id).color, 'sm')}<span>${esc(c.name)}</span>
-      <input data-budget="${esc(c.id)}" inputmode="decimal" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
+      <input data-budget="${esc(c.id)}" inputmode="decimal" enterkeyhint="done" placeholder="Sin límite" value="${amountText(S.budgets[c.id])}"><em>€</em></label>`).join('')}
     <p class="hint">Déjalo vacío si no quieres límite. Se guarda al salir del campo.</p>
   </section>
   ${S.car.start != null ? `<section class="card"><h2>Hucha del coche</h2>
-    <label class="field"><span>Saldo inicial</span><input data-carstart inputmode="decimal" value="${amountText(S.car.start)}"></label>
+    <label class="field"><span>Saldo inicial</span><input data-carstart inputmode="decimal" enterkeyhint="done" value="${amountText(S.car.start)}"></label>
     <label class="field"><span>A fecha de</span><input data-carstartdate type="date" value="${esc(S.car.startDate)}"></label>
     <p class="hint" style="margin:0">Usa esto si el saldo de la app no cuadra con el del banco.</p>
   </section>` : ''}
   ${S.savings.start != null ? `<section class="card"><h2>Ahorros</h2>
-    <label class="field"><span>Saldo inicial</span><input data-savstart inputmode="decimal" value="${amountText(S.savings.start)}"></label>
+    <label class="field"><span>Saldo inicial</span><input data-savstart inputmode="decimal" enterkeyhint="done" value="${amountText(S.savings.start)}"></label>
     <label class="field"><span>A fecha de</span><input data-savstartdate type="date" value="${esc(S.savings.startDate)}"></label>
     <p class="hint" style="margin:0">Usa esto si el saldo de la app no cuadra con el del banco.</p>
   </section>` : ''}
@@ -909,7 +934,7 @@ function viewSettings() {
       `<button data-act="monthmode" data-v="${v}" class="${S.settings.monthMode === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${S.settings.monthMode === 'nomina' ? `<p class="kind-help">Cada mes empieza el día que cobras la nómina y termina el día antes de la siguiente.
       Si te pagan tarde, el mes se alarga solo. Solo cuentan los ingresos de la categoría Nómina.</p>
-      <label class="set-row plain"><span>Una nómina cobrada a partir del día</span><input data-cutoff inputmode="numeric" value="${esc(S.settings.payCutoff)}"><em></em></label>
+      <label class="set-row plain"><span>Una nómina cobrada a partir del día</span><input data-cutoff inputmode="numeric" enterkeyhint="done" value="${esc(S.settings.payCutoff)}"><em></em></label>
       <p class="hint" style="margin-top:4px">…cuenta para el mes siguiente. Ejemplo: cobrada el ${S.settings.payCutoff} de octubre, es la de noviembre.</p>`
     : '<p class="kind-help" style="margin:0">Cada mes va del día 1 al último, como en el banco.</p>'}
   </section>
@@ -1008,8 +1033,8 @@ function openMovForm(id) {
 function openRecForm(id) {
   const r = id && S.recurring.find(x => x.id === id);
   ui.form = r
-    ? { kind: 'rec', id: r.id, created: r.created, amount: amountText(r.amount), note: r.name, category: r.category, sub: r.sub || null, freq: r.freq, date: recDate(r, r.n) }
-    : { kind: 'rec', amount: '', note: '', category: 'suscrip', sub: null, freq: 'mensual', date: today() };
+    ? { kind: 'rec', id: r.id, created: r.created, amount: amountText(r.amount), note: r.name, category: r.category, sub: r.sub || null, src: recSrc(r), freq: r.freq, date: recDate(r, r.n) }
+    : { kind: 'rec', amount: '', note: '', category: 'suscrip', sub: null, src: 'nomina', freq: 'mensual', date: today() };
   renderSheet(!r);
 }
 
@@ -1018,7 +1043,7 @@ function openFundForm(fund, id, kind) {
   const m = id && FUNDS[fund].store().movements.find(x => x.id === id);
   const month = fund === 'car' ? ui.carMonth : ui.savMonth;
   ui.form = m
-    ? { kind: fund, id: m.id, created: m.created, fk: m.kind, src: fund === 'car' ? carSrc(m) : savSrc(m), amount: amountText(m.amount), date: m.date, note: m.note || '' }
+    ? { kind: fund, id: m.id, created: m.created, fk: m.kind, src: !SOURCES[m.kind] ? 'nomina' : fund === 'car' ? carSrc(m) : savSrc(m), amount: amountText(m.amount), date: m.date, note: m.note || '' }
     : { kind: fund, fk: kind || Object.keys(FUNDS[fund].kinds)[0], src: 'nomina', amount: '', date: month === curMonth() ? today() : periodRange(month).from, note: '' };
   renderSheet(!m);
 }
@@ -1031,6 +1056,30 @@ function readForm() {
   f.note = $('#f-note').value;
 }
 
+/** Control segmentado «de dónde sale el dinero» (ver SOURCES). */
+const sourceSeg = (key, src) => `<div class="seg">${Object.entries(SOURCES[key]).map(([k, v]) =>
+  `<button data-act="fsrc" data-v="${k}" class="${src === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>`;
+
+/**
+ * Pinta la hoja en tres zonas: cabecera y pie siempre a la vista, y en medio lo que se desplaza.
+ * `kind` es el tipo de formulario (`ui.form.kind`).
+ */
+function showSheet(kind, title, body, foot) {
+  const sheet = $('#sheet'), panel = $('#panel'), old = $('#panel .sh-body'), scroll = old ? old.scrollTop : 0;
+  const opening = sheet.classList.contains('hidden') || sheet.classList.contains('closing');
+  // Al tocar una opción el panel se repinta: se cierra el teclado para que se vea el formulario entero.
+  if (panel.contains(document.activeElement)) document.activeElement.blur();
+  panel.dataset.kind = kind;
+  panel.innerHTML = `<div class="sh-head"><h3>${title}</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
+    <div class="sh-body">${body}</div>
+    <div class="sh-foot">${foot}</div>`;
+  clearTimeout(sheetTimer);
+  lockScroll();
+  sheet.classList.remove('hidden', 'closing');
+  fitViewport();
+  $('#panel .sh-body').scrollTop = opening ? 0 : scroll; // al tocar un chip se repinta sin moverse
+}
+
 function renderSheet(focus) {
   const f = ui.form;
   let body;
@@ -1038,15 +1087,18 @@ function renderSheet(focus) {
     const types = [['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['ahorro', 'A ahorros']];
     body = `<div class="seg">${types.map(([t, l]) => `<button data-act="ftype" data-v="${t}" class="${f.type === t ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${f.type === 'ahorro' ? `<p class="kind-help">Dinero que pasas de la nómina a tu cuenta de ahorros. Se resta de lo que te queda este mes y se suma solo a Ahorros.</p>
-      <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">` : `
-      <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
+      <input id="f-amount" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">` : `
+      <input id="f-amount" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
       <div class="chips">${catList(f.type).map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${catIcon(c.id)} ${esc(c.name)}</button>`).join('')}</div>
       ${subList(f.type, f.category).length ? `<p class="sub-label">¿De qué es?</p>
         <div class="chips sub">${subList(f.type, f.category).map(s => `<button class="chip ${f.sub === s.id ? 'on' : ''}" data-act="fsub" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>` : ''}
       ${f.type === 'gasto' && (f.category === 'transporte' || f.category === 'coche') ? '<p class="note">¿Es gasolina? Apúntala en la pestaña Coche para que salga de la hucha y no de tus gastos.</p>' : ''}`}`;
   } else if (f.kind === 'rec') {
-    body = `<input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
+    body = `<input id="f-amount" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">
       <div class="seg">${[['mensual', 'Cada mes'], ['anual', 'Cada año']].map(([v, l]) => `<button data-act="ffreq" data-v="${v}" class="${f.freq === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p class="sub-label">¿De dónde se cobra?</p>
+      ${sourceSeg('suscripcion', f.src)}
+      <p class="kind-help">${SOURCES.suscripcion[f.src].help}${f.id ? ' Si lo cambias, vale para los próximos cobros; los ya apuntados no se mueven.' : ''}</p>
       <p class="sub-label">Categoría</p>
       <div class="chips">${catList('gasto').map(c => `<button class="chip ${f.category === c.id ? 'on' : ''}" data-act="fcat" data-id="${esc(c.id)}">${catIcon(c.id)} ${esc(c.name)}</button>`).join('')}</div>
       ${subList('gasto', f.category).length ? `<p class="sub-label">¿De qué es?</p>
@@ -1056,9 +1108,9 @@ function renderSheet(focus) {
     body = `<div class="seg">${Object.entries(kinds).map(([k, v]) => `<button data-act="fkind" data-v="${k}" class="${f.fk === k ? 'on' : ''}">${v.icon} ${v.name}</button>`).join('')}</div>
       <p class="kind-help">${kinds[f.fk].help}</p>
       ${SOURCES[f.fk] ? `<p class="sub-label">¿De dónde sale el dinero?</p>
-        <div class="seg">${Object.entries(SOURCES[f.fk]).map(([k, v]) => `<button data-act="fsrc" data-v="${k}" class="${f.src === k ? 'on' : ''}">${v.name}</button>`).join('')}</div>
+        ${sourceSeg(f.fk, f.src)}
         <p class="kind-help">${SOURCES[f.fk][f.src].help}</p>` : ''}
-      <input id="f-amount" class="amount" inputmode="decimal" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">`;
+      <input id="f-amount" class="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off" value="${esc(f.amount)}">`;
   }
   const isRec = f.kind === 'rec';
   const title = f.kind === 'mov' ? (f.id ? 'Editar movimiento' : 'Nuevo movimiento')
@@ -1066,33 +1118,24 @@ function renderSheet(focus) {
   const dateLabel = isRec ? (f.id ? 'Próximo cobro' : 'Primer cobro') : 'Fecha';
   const noteLabel = isRec ? 'Nombre' : 'Nota (opcional)';
   const notePh = isRec ? 'p. ej. Netflix, gimnasio, alquiler' : f.kind === 'mov' ? 'p. ej. compra semanal' : FUNDS[f.kind].placeholder;
-  const sheet = $('#sheet'), panel = $('#panel'), scroll = panel.scrollTop;
-  const opening = sheet.classList.contains('hidden') || sheet.classList.contains('closing');
-  panel.innerHTML = `<div class="sh-head"><h3>${title}</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
-    ${body}
-    <label class="field"><span>${noteLabel}</span><input id="f-note" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
+  showSheet(f.kind, title, `${body}
+    <label class="field"><span>${noteLabel}</span><input id="f-note" enterkeyhint="done" autocomplete="off" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
     <label class="field"><span>${dateLabel}</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
-    ${isRec ? `<p class="hint" style="margin:-4px 0 12px">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}
-    <button class="primary" data-act="fsave">${f.id ? 'Guardar cambios' : 'Añadir'}</button>
-    ${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}`;
-  clearTimeout(sheetTimer);
-  sheet.classList.remove('hidden', 'closing');
-  panel.scrollTop = opening ? 0 : scroll; // al tocar un chip se repinta sin moverse
+    ${isRec ? `<p class="hint">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}`,
+  `${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}
+    <button class="primary" data-act="fsave">${f.id ? 'Guardar cambios' : 'Añadir'}</button>`);
   if (focus) setTimeout(() => ui.form && $('#f-amount') && $('#f-amount').focus({ preventScroll: true }), 60);
 }
 
 /** Hoja para borrar todos los datos. Hay que escribir BORRAR porque no se puede deshacer. */
 function openReset() {
   ui.form = { kind: 'reset' };
-  $('#panel').innerHTML = `<div class="sh-head"><h3>Borrar todos los datos</h3><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>
+  showSheet('reset', 'Borrar todos los datos', `
     <p class="kind-help">Se borrarán de este móvil los movimientos, la hucha del coche, los ahorros, las suscripciones, los presupuestos y los ajustes. <b>No se puede deshacer.</b></p>
     <p class="kind-help">Si crees que podrías necesitarlos, exporta antes una copia. Las copias que ya hayas exportado no se borran.</p>
     <button class="secondary" data-act="export" style="margin-bottom:14px">Exportar copia</button>
-    <label class="field"><span>Escribe BORRAR para confirmar</span><input id="reset-word" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-    <button class="primary bad" data-act="resetall">Borrar todo</button>`;
-  clearTimeout(sheetTimer);
-  $('#sheet').classList.remove('hidden', 'closing');
-  $('#panel').scrollTop = 0;
+    <label class="field"><span>Escribe BORRAR para confirmar</span><input id="reset-word" enterkeyhint="done" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>`,
+  '<button class="primary bad" data-act="resetall">Borrar todo</button>');
 }
 
 function resetAll() {
@@ -1115,6 +1158,7 @@ function closeSheet() {
   ui.form = null; // inmediato: la hoja baja después y puede reabrirse mientras tanto
   const sheet = $('#sheet');
   if (document.activeElement) document.activeElement.blur();
+  unlockScroll();
   clearTimeout(sheetTimer);
   if (reducedMotion()) return sheet.classList.add('hidden');
   sheet.classList.add('closing');
@@ -1149,7 +1193,10 @@ function saveForm() {
   } else {
     if (SOURCES[f.fk] && !SOURCES[f.fk][f.src]) f.src = Object.keys(SOURCES[f.fk])[0];
     if (f.fk === 'aportacion' && f.src === 'ahorros' && S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');
-    upsert(FUNDS[f.kind].store().movements, Object.assign(base, { kind: f.fk }, SOURCES[f.fk] ? { src: f.src } : {}));
+    // Un cobro de suscripción pagado con ahorros sigue vinculado a ella mientras sea una retirada.
+    const arr = FUNDS[f.kind].store().movements, old = f.id && arr.find(m => m.id === f.id);
+    upsert(arr, Object.assign(base, { kind: f.fk }, SOURCES[f.fk] ? { src: f.src } : {},
+      old && old.rec && f.fk === 'retirada' ? { rec: old.rec } : {}));
   }
   persist();
   const shown = ui.tab === 'coche' ? ui.carMonth : ui.tab === 'ahorros' ? ui.savMonth : ui.month;
@@ -1165,17 +1212,19 @@ function saveRec(f, amount) {
   if (!f.category) return toast('Elige una categoría');
   const subs = subList('gasto', f.category);
   if (subs.length && !subs.some(s => s.id === f.sub)) return toast('Elige de qué es el gasto');
+  if (f.src === 'ahorros' && S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');
+  // Cambiar de dónde se cobra no toca el calendario: vale para los cobros siguientes.
   // Si no cambian la fecha ni la frecuencia se mantiene el calendario; si cambian, empieza de nuevo en la fecha elegida.
   const old = f.id && S.recurring.find(r => r.id === f.id);
   const same = old && old.freq === f.freq && recDate(old, old.n) === f.date;
-  const r = Object.assign({ id: f.id || uid(), name, amount, category: f.category, freq: f.freq,
+  const r = Object.assign({ id: f.id || uid(), name, amount, category: f.category, src: f.src, freq: f.freq,
     start: same ? old.start : f.date, n: same ? old.n : 0, created: f.created || Date.now() }, subs.length ? { sub: f.sub } : {});
   upsert(S.recurring, r);
   const made = applyRecurring();
   persist();
   closeSheet();
   render();
-  toast(made ? `Guardada · ${made} ${made > 1 ? 'cobros apuntados' : 'cobro apuntado'}` : 'Guardada · próximo cobro el ' + shortDate(recDate(r, r.n)));
+  toast(made ? `Guardada · ${made} ${made > 1 ? 'cobros apuntados' : 'cobro apuntado'}${f.src === 'ahorros' ? ' en Ahorros' : ''}` : 'Guardada · próximo cobro el ' + shortDate(recDate(r, r.n)));
 }
 
 function deleteForm() {
@@ -1253,10 +1302,11 @@ window.onImportData = text => {
   if (!confirm(`Se sustituirán tus datos actuales por los de la copia (${n} movimientos). ¿Continuar?`)) return;
   if (!window.Android) store.saveUndo(JSON.stringify(S));
   S = migrate(d);
+  // Se cuenta antes de apuntar los cobros pendientes, que si no taparían los movimientos descartados.
+  const kept = S.movements.length + S.car.movements.length + S.savings.movements.length;
   applyRecurring();
   persist();
   render();
-  const kept = S.movements.length + S.car.movements.length + S.savings.movements.length;
   toast(kept < n ? `Copia restaurada (${n - kept} movimientos no válidos descartados)` : 'Copia restaurada');
 };
 
@@ -1349,6 +1399,7 @@ const ACTIONS = {
     if (!d) return toast('No hay nada que deshacer');
     if (!confirm('¿Volver a los datos que tenías antes de importar? Se perderá lo que hayas apuntado desde entonces.')) return;
     S = migrate(d);
+    applyRecurring();
     persist();
     store.clearUndo();
     render();
@@ -1419,8 +1470,76 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && ui.form && e.target.tagName === 'INPUT') { e.preventDefault(); if (ui.form.kind === 'reset') resetAll(); else saveForm(); }
+  if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+  e.preventDefault();
+  if (!ui.form) return e.target.blur(); // Ajustes y primer uso: «hecho» cierra el teclado (y guarda el campo)
+  if (ui.form.kind === 'reset') return resetAll();
+  saveForm();
+  // Si falta elegir algo (la categoría, p. ej.), se cierra el teclado para que se vea.
+  if (ui.form && parseAmount($('#f-amount').value) > 0) e.target.blur();
 });
+
+/* =====================================================================
+   Teclado y zona visible
+   En Android el teclado encoge la ventana (interactive-widget en index.html); en iPhone solo cambia
+   window.visualViewport. La hoja se coloca siempre en la parte visible (--vvt y --vvh, ver style.css) y, con el
+   teclado abierto, body.kb compacta los formularios y esconde la barra de pestañas y el botón +.
+   ===================================================================== */
+
+const vv = window.visualViewport;
+const tallest = {}; // altura visible máxima que se ha visto con cada ancho de pantalla
+const isField = el => !!el && el.matches('input:not([type=file]), textarea');
+
+function visibleArea() {
+  // Con el zoom de pellizcar (iPhone lo permite) la zona visible no dice nada del teclado.
+  return vv && !(vv.scale > 1.01) ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: innerHeight };
+}
+function fitViewport() {
+  const a = visibleArea(), root = document.documentElement;
+  if (vv) {
+    root.style.setProperty('--vvt', a.top + 'px');
+    root.style.setProperty('--vvh', a.height + 'px');
+  }
+  tallest[innerWidth] = Math.max(tallest[innerWidth] || 0, a.height);
+  document.body.classList.toggle('kb', isField(document.activeElement) && tallest[innerWidth] - a.height > 130);
+}
+/** Desplaza lo justo para que el campo enfocado (con su etiqueta) se vea entero. */
+function revealField() {
+  const el = document.activeElement;
+  if (!isField(el)) return;
+  const r = (el.closest('.field, .set-row') || el).getBoundingClientRect(), box = el.closest('.sh-body');
+  if (!box && !document.body.classList.contains('kb')) return;
+  const a = visibleArea(), b = box ? box.getBoundingClientRect() : { top: a.top, bottom: a.top + a.height };
+  const up = r.top - b.top - 8, down = r.bottom - b.bottom + 8;
+  const by = up < 0 ? up : down > 0 ? Math.min(down, up) : 0;
+  if (box) box.scrollTop += by; // en la hoja solo se mueve su zona central, nunca la página de detrás
+  else if (by) scrollBy(0, by);
+}
+function onViewport() { fitViewport(); revealField(); }
+if (vv) {
+  vv.addEventListener('resize', onViewport);
+  vv.addEventListener('scroll', fitViewport);
+}
+addEventListener('resize', onViewport);
+// Solo al enfocar un campo. Al perder el foco no se toca nada: cambiar el diseño en mitad de una pulsación movería el
+// botón y el toque se perdería. Cuando el teclado se cierra llega el evento resize.
+document.addEventListener('focusin', e => { if (isField(e.target)) onViewport(); });
+
+/** La página de detrás no se desplaza mientras la hoja está abierta; al cerrar queda donde estaba. */
+let lockedY = null;
+function lockScroll() {
+  if (lockedY != null) return;
+  lockedY = scrollY;
+  document.body.style.top = -lockedY + 'px';
+  document.body.classList.add('sheet-open');
+}
+function unlockScroll() {
+  if (lockedY == null) return;
+  document.body.classList.remove('sheet-open');
+  document.body.style.top = '';
+  scrollTo(0, lockedY);
+  lockedY = null;
+}
 
 /** Botón atrás de Android: cierra lo que haya abierto antes de salir. */
 window.handleBack = () => {
@@ -1451,4 +1570,18 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !ui.form && applyRecurring()) { persist(); render(); }
 });
 
-render('tab');
+fitViewport();
+
+/* Pantalla de carga (#splash en index.html, animada solo con CSS). Debajo se pinta ya el estado final y la entrada
+   se anima cuando la pantalla empieza a irse; si ese aviso no llegara, no falta nada. */
+const splash = $('#splash');
+if (splash && !reducedMotion() && getComputedStyle(splash).display !== 'none') {
+  render();
+  const first = ui.month;
+  const onLeave = e => {
+    if (e.animationName !== 'splash-out') return;
+    splash.removeEventListener('animationstart', onLeave);
+    if (ui.tab === 'mes' && ui.month === first && !ui.filterCat && !ui.form) render('tab');
+  };
+  splash.addEventListener('animationstart', onLeave);
+} else render('tab');

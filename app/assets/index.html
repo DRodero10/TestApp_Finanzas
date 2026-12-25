@@ -6,7 +6,7 @@
        servidores. file: es para la versión Android, que carga estos mismos archivos desde el APK. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Finanzas</title>
   <meta name="theme-color" content="#C4265E">
   <!-- iPhone: instalable con Compartir → Añadir a pantalla de inicio -->
@@ -14,11 +14,54 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Finanzas">
-  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-hucha-192.png">
+  <link rel="apple-touch-icon" href="icon-hucha-180.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="splash/splash-750x1334.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="splash/splash-828x1792.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1125x2436.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1242x2688.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1170x2532.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1284x2778.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1179x2556.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1290x2796.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1206x2622.png">
+  <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/splash-1320x2868.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2.2">
+  <!-- Pantalla de carga: estilos aquí, y solo CSS, para que se vea antes de que llegue el resto de la app -->
+  <style>
+    #splash { position: fixed; inset: 0; z-index: 100; background: #C4265E; overflow: hidden; pointer-events: none;
+      animation: splash-out .38s .8s cubic-bezier(.6,0,.8,.6) forwards; }
+    .sp-art { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; margin: -130px 0 0 -130px; overflow: visible; }
+    .sp-name { position: absolute; left: 0; right: 0; top: calc(50% + 122px); color: #fff; text-align: center;
+      font: 800 42px/1.2 ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Roboto", sans-serif; letter-spacing: .01em; }
+    .sp-pig { transform-origin: 256px 456px; animation: sp-hop .34s .42s ease-out; }
+    .sp-coin { animation: sp-drop .44s .02s forwards; }
+    .sp-eye { animation: sp-off .01s .52s forwards; }
+    .sp-mouth { animation: sp-off .01s .52s forwards; }
+    .sp-wink, .sp-grin { animation: sp-on .01s .52s forwards; }
+    @keyframes sp-drop {
+      0% { transform: none; animation-timing-function: ease-out; }
+      40% { transform: translateY(-40px); animation-timing-function: ease-in; }
+      100% { transform: translateY(160px); } }
+    @keyframes sp-hop {
+      0% { transform: none; } 18% { transform: scale(1.06, .93); } 52% { transform: translateY(-34px) scale(.97, 1.04); }
+      82% { transform: scale(1.04, .95); } 100% { transform: none; } }
+    @keyframes sp-on { to { opacity: 1; } }
+    @keyframes sp-off { to { opacity: 0; } }
+    /* La pantalla se cierra como un iris y descubre la app. app.js escucha el final de splash-out. */
+    @keyframes splash-out {
+      from { clip-path: circle(75% at 50% 50%); }
+      to { clip-path: circle(0% at 50% 50%); visibility: hidden; pointer-events: none; } }
+    @media (prefers-reduced-motion: reduce) { #splash { display: none; } }
+  </style>
 </head>
 <body data-tab="mes">
+  <div id="splash" aria-hidden="true">
+    <svg class="sp-art" viewBox="0 0 512 512"><g transform="translate(0 -8)"><g class="sp-pig"><path d="M112 262C82 210 70 128 90 106C112 82 188 122 232 184Z" fill="#FFB3C8" stroke="#FFB3C8" stroke-width="14" stroke-linejoin="round"/><path d="M118 221C103 184 100 138 111 126C124 114 168 140 192 180C161 188 137 202 118 221Z" fill="#F4769C" stroke="#F4769C" stroke-width="8" stroke-linejoin="round"/><g transform="matrix(-1 0 0 1 512 0)"><path d="M112 262C82 210 70 128 90 106C112 82 188 122 232 184Z" fill="#FFB3C8" stroke="#FFB3C8" stroke-width="14" stroke-linejoin="round"/><path d="M118 221C103 184 100 138 111 126C124 114 168 140 192 180C161 188 137 202 118 221Z" fill="#F4769C" stroke="#F4769C" stroke-width="8" stroke-linejoin="round"/></g><clipPath id="sp-h"><ellipse cx="256" cy="310" rx="184" ry="154"/></clipPath><ellipse cx="256" cy="310" rx="184" ry="154" fill="#FF9DB9"/><g clip-path="url(#sp-h)"><ellipse cx="256" cy="292" rx="196" ry="156" fill="#FFB3C8"/></g><ellipse cx="135" cy="234" rx="30" ry="15" fill="#fff" opacity=".45" transform="rotate(-38 135 234)"/><rect x="184" y="166" width="144" height="26" rx="13" fill="#8E2B52"/><clipPath id="sp-c"><rect x="0" y="-200" width="512" height="379"/></clipPath><g clip-path="url(#sp-c)"><g class="sp-coin"><circle cx="256" cy="136" r="74" fill="#FFCB3D"/><circle cx="256" cy="136" r="59.2" fill="none" stroke="#F0A81C" stroke-width="7.4"/><path d="M291.2 110.7A34.0 34.0 0 1 0 291.2 161.3M220.8 128.5h43.6M220.8 147.6h37.4" fill="none" stroke="#8A5A00" stroke-width="11.6" stroke-linecap="round"/></g></g><circle cx="174" cy="280" r="26" fill="#2B1B3D"/><circle cx="182.6" cy="270.6" r="8.8" fill="#fff"/><g class="sp-eye"><circle cx="338" cy="280" r="26" fill="#2B1B3D"/><circle cx="346.6" cy="270.6" r="8.8" fill="#fff"/></g><path class="sp-wink" d="M314 286q24 -26 48 0" fill="none" stroke="#2B1B3D" stroke-width="14" stroke-linecap="round" opacity="0"/><ellipse cx="126" cy="343" rx="31" ry="20" fill="#FF6F98" opacity=".6"/><ellipse cx="386" cy="343" rx="31" ry="20" fill="#FF6F98" opacity=".6"/><ellipse cx="256" cy="347" rx="78" ry="55" fill="#FF8FAF"/><ellipse cx="229" cy="347" rx="12.5" ry="20" fill="#8E2B52"/><ellipse cx="283" cy="347" rx="12.5" ry="20" fill="#8E2B52"/><path class="sp-mouth" d="M226 420q30 26 60 0" fill="none" stroke="#2B1B3D" stroke-width="13" stroke-linecap="round"/><path class="sp-grin" d="M220 417q36 8 72 0q-6 34 -36 34t-36 -34z" fill="#2B1B3D" stroke="#2B1B3D" stroke-width="8" stroke-linejoin="round" opacity="0"/></g></g></svg>
+    <div class="sp-name">Finanzas</div>
+  </div>
+
   <main id="view"></main>
 
   <button id="fab" data-act="add" aria-label="Añadir movimiento">+</button>
@@ -45,6 +88,6 @@
   <div id="tip" class="hidden"></div>
   <div id="toast" class="hidden"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2.2"></script>
 </body>
 </html>
