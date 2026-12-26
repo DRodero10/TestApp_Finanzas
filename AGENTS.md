@@ -28,7 +28,7 @@ que la instala tiene sus propios datos, solo en su dispositivo.
 app/assets/            ← LA APP (es lo único que se publica)
   index.html           Esqueleto, CSP y barra de pestañas
   app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
-  style.css            Estilos (tema claro único, un color por pestaña)
+  style.css            Estilos (tema claro único, un color por pestaña) y adaptación a móvil, tableta y ordenador
   sw.js                Service worker: funcionamiento sin conexión
   manifest.webmanifest Manifiesto PWA
   icon-*.png           Iconos (cambian de nombre cuando cambia el dibujo, para que Android los renueve)
@@ -41,8 +41,9 @@ app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo
 
 Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
 
-1. **Constantes**: `SCHEMA` (versión del formato de datos), `APP_VERSION`, colores y emojis de categorías
-   (`CAT_COLORS`, `CAT_ICONS`: solo presentación, no se guardan en los datos), tipos de
+1. **Constantes**: `SCHEMA` (versión del formato de datos), `APP_VERSION`, colores de categorías (`CAT_COLORS`) e
+   iconos de línea en 24×24 (`ICONS`, por id; se pintan con `icon(id)` y el que no existe sale como etiqueta). Color e
+   icono son solo presentación, no se guardan en los datos. La interfaz no usa emojis. También, los tipos de
    movimiento de las cuentas aparte (`CAR_KINDS`, `SAV_KINDS`), orígenes del dinero (`SOURCES`) y `FUNDS`.
 2. **Datos**: `defaults()` define la forma completa de los datos; `migrate()` actualiza datos antiguos;
    `sanitize()` los valida. El estado global es `S`; se guarda con `persist()`.
@@ -51,13 +52,13 @@ Un único archivo, ordenado por secciones con comentarios de cabecera. En orden:
 5. **Suscripciones**: cálculo y registro automático de cobros periódicos.
 6. **Consultas**: `expenses()`, `incomes()`, `toSavings()`, `carStats()`, `savStats()`, `fundBalance()`. Reciben
    un periodo `'YYYY-MM'` o `'YYYY'`. **Las vistas nunca filtran fechas por su cuenta: usan estas funciones.**
-7. **Gráficos**: SVG generado a mano (`barChart`, `donut`), con barras redondeadas en el extremo del dato y
-   detalle al tocar. `barChart` admite `active` para destacar un mes. También están los dibujos: `piggy(mood)` (la
-   hucha: `feliz`, `tranquila`, `preocupada`, `dormida`) y `carArt()`.
+7. **Gráficos**: SVG generado a mano (`barChart`, `donut`, `ring`), con barras redondeadas en el extremo del dato y
+   detalle al tocar o al pasar el ratón. `barChart` admite `active` para destacar un mes.
+   En Año, `yearTiles()` muestra cada mes en verde (ahorro) o coral (gastó de más).
 8. **Vistas**: `viewMonth`, `viewYear`, `viewCar`, `viewSavings`, `viewSettings`. Cada una devuelve HTML y
-   `render()` lo pinta. No hay framework: se vuelve a pintar la vista entera tras cada cambio. Por eso las
+   `render()` lo pinta, junto con `renderSide()` (la columna `#side` de ordenador). No hay framework: se vuelve a pintar la vista entera tras cada cambio. Por eso las
    animaciones de entrada solo se activan con `render('tab'|'next'|'prev')` (abrir la app, cambiar de pestaña o de
-   periodo); `renderSaved()` anima la cifra y la moneda tras guardar. Con `prefers-reduced-motion` no se anima nada.
+   periodo); `renderSaved()` anima la cifra tras guardar. Con `prefers-reduced-motion` no se anima nada.
 9. **Formularios**: una única hoja inferior para todos los tipos de alta (`ui.form.kind`: `mov`, `car`, `sav`,
    `rec`, pintados por `renderSheet`) y para borrar los datos (`reset`). `showSheet` la monta en tres zonas:
    cabecera y botón principal siempre visibles y `.sh-body` con scroll (ver «Teclado y hoja»).
@@ -77,8 +78,16 @@ zoom.
 Mientras, `app.js` pinta sin animar y, cuando empieza esa salida, repite con `render('tab')` si no se ha tocado nada.
 Si cambias el nombre de la animación, cámbialo en los dos sitios.
 
-**Aspecto**: cada pestaña define `--accent`, `--soft` y `--bg` con `body[data-tab=...]` en `style.css`; `TAB_COLORS`
-en `app.js` repite los `--accent` para `theme-color`. El texto sobre `--accent` es blanco (contraste de 4,5:1 o más).
+**Aspecto**: tema claro, colorido pero sobrio: bloques planos, sin mascotas ni emojis. Cada pestaña define `--accent`,
+`--soft` y `--bg` con `body[data-tab=...]` en `style.css`; `TAB_COLORS` en `app.js` repite los `--accent` para
+`theme-color`. Sobre `--accent` se escribe en blanco; sobre los colores de categoría, siempre en tinta oscura
+(`--text`). El texto mantiene un contraste de 4,5:1 o más.
+
+**Anchos**: por debajo de 700px, móvil (barra de pestañas flotante y botón +, que solo sale en Mes y Año). De 700 a
+1099px, las pestañas son un riel a la izquierda y la hoja es un diálogo centrado; desde 760px hay dos columnas
+(`.cols` y `.aside`). Desde 1100px, tres columnas: `#side` (nombre, cuentas y próximos cobros, con `#tabs` y `#fab`
+colocados encima), centro y `.aside`. No dupliques la navegación ni repitas ids. En el DOM, `.aside` va donde le toca
+en el móvil; en pantallas anchas la rejilla lo lleva a la derecha.
 
 ## 5. Modelo de datos y migraciones
 
