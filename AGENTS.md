@@ -28,6 +28,7 @@ que la instala tiene sus propios datos, solo en su dispositivo.
 app/assets/            ← LA APP (es lo único que se publica)
   index.html           Esqueleto, CSP y barra de pestañas
   app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
+  logos.js             Logos de servicios conocidos (Simple Icons, CC0) y logoFor(nombre)
   style.css            Estilos (tema claro único, un color por pestaña) y adaptación a móvil, tableta y ordenador
   sw.js                Service worker: funcionamiento sin conexión
   manifest.webmanifest Manifiesto PWA
@@ -99,7 +100,7 @@ Forma actual (ver `defaults()` para el detalle):
   movements: [{ id, type: 'gasto'|'ingreso', amount, category, sub?, date: 'YYYY-MM-DD', note, created, rec? }],
   car:     { start, startDate, movements: [{ id, kind, amount, date, note, created, src? }] },
   savings: { start, startDate, movements: [...] },   // una retirada puede llevar rec (cobro de suscripción)
-  recurring: [{ id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual', start, n, created }],
+  recurring: [{ id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual', start, n, created, img? }],
   budgets: { categoryId: céntimos }, settings: { monthMode, payCutoff }, lastExport
 }
 ```
@@ -110,8 +111,8 @@ Forma actual (ver `defaults()` para el detalle):
 3. Añade el campo nuevo a `defaults()` y su validación a `sanitize()`. **Un campo que `sanitize()` no conoce se
    descarta.**
 4. Los movimientos antiguos sin un campo nuevo deben seguir comportándose como antes (por ejemplo, `carSrc()` y
-   `savSrc()` y `recSrc()` dan un valor por defecto cuando falta `src`). El formato actual es el 6 (añadió el origen
-   de las suscripciones).
+   `savSrc()` y `recSrc()` dan un valor por defecto cuando falta `src`). El formato 6 añadió el origen
+   de las suscripciones y el 7, el actual, su foto (`img`).
 
 ## 6. Reglas de negocio y por qué
 
@@ -135,6 +136,10 @@ Forma actual (ver `defaults()` para el detalle):
   cae en `recDate(r, k)`. Los días que no existen en un mes caen en su último día. `applyRecurring()` se ejecuta
   al abrir la app y al volver a ella, y apunta también los cobros de días en que no se abrió. Cambiar solo la
   cantidad mantiene el calendario; cambiar la fecha o la frecuencia lo reinicia desde esa fecha.
+- **Logo o foto de una suscripción**: `recMark()` pinta, por este orden, la foto propia (`img`), el logo que corresponde
+  al nombre (`logoFor()`, en `logos.js`) o el icono de la categoría. La foto se reduce en el móvil a un JPEG de 128px
+  incrustado (`readPhoto()`), va en las copias y `sanitize()` solo acepta ese formato (`isPhoto()`). Los logos van
+  dentro de la app: no los pidas a otra web (la CSP lo impide y revelaría qué servicios paga el usuario).
 
 ## 7. Seguridad (mantener siempre)
 
@@ -163,7 +168,7 @@ Forma actual (ver `defaults()` para el detalle):
 **En cada cambio que se publique:**
 1. Sube `APP_VERSION` en `app.js` (se ve al final de Ajustes).
 2. Cambia el nombre de `CACHE` en `sw.js` (`finanzas-vN`) para que el service worker renueve los archivos.
-3. Pon el mismo número que `APP_VERSION` en los `?v=` de `style.css` y `app.js`, en `index.html` y en `FILES` de `sw.js`.
+3. Pon el mismo número que `APP_VERSION` en los `?v=` de `style.css`, `logos.js` y `app.js`, en `index.html` y en `FILES` de `sw.js`.
    GitHub Pages deja los archivos 10 minutos en la caché del navegador y, sin esto, el `index.html` nuevo podría
    cargar o guardar un `app.js` o un `style.css` viejos.
 4. Si cambia la forma de los datos, sigue §5.

@@ -7,8 +7,8 @@
    ===================================================================== */
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
-const SCHEMA = 6;
-const APP_VERSION = '3.0';
+const SCHEMA = 7;
+const APP_VERSION = '3.1';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -167,6 +167,7 @@ function migrate(d) {
   // v4: quien ya usaba la app pasa a meses según nómina (lo pidió así); una instalación nueva empieza en calendario.
   if (d.version && d.version < 4 && d.movements.length) d.settings.monthMode = 'nomina';
   // v6: las suscripciones pueden cobrarse de ahorros (`src`). No hay nada que convertir: sin `src` es de la nómina.
+  // v7: las suscripciones pueden llevar una foto propia (`img`). Tampoco hay nada que convertir.
   if (!d.version || d.version < 2) {
     // v2: nuevas categorías (Gastos del piso, Coche, Seguros) con tipos. Se toma la lista nueva y se conserva
     // al final cualquier categoría que no esté en ella; los movimientos no cambian.
@@ -182,6 +183,9 @@ function migrate(d) {
    Todo lo que entra en la app (lo guardado y, sobre todo, una copia importada) pasa por aquí: solo se conservan
    campos con el formato esperado, así que un archivo manipulado no puede colar HTML ni código en la pantalla. */
 
+/** Foto de una suscripción: solo un JPEG pequeño incrustado, como los que crea readPhoto(). */
+const PHOTO_MAX = 40000;
+const isPhoto = v => typeof v === 'string' && v.length <= PHOTO_MAX && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_AMOUNT = 1e11; // mil millones de euros, en céntimos
@@ -252,6 +256,7 @@ function sanitize(d, base) {
       n: Number.isInteger(n) && n >= 0 && n < 10000 ? n : 0, created: Number(r.created) || 0 };
     if ((cat.subs || []).some(x => x.id === r.sub)) out.sub = r.sub;
     if (Object.keys(SOURCES.suscripcion).includes(r.src)) out.src = r.src;
+    if (isPhoto(r.img)) out.img = r.img;
     return out;
   }).filter(Boolean);
   const budgets = {};
@@ -641,6 +646,16 @@ const stat = (label, value, cls = '') => `<div class="stat ${cls}"><div class="l
 const empty = (t, ic = 'list', help = '') => `<div class="empty"><span>${icon(ic)}</span><p>${t}</p>${help ? `<p class="hint">${help}</p>` : ''}</div>`;
 /** Cuadrado redondeado con el tono de la categoría y su icono (un svg de icon()). */
 const ico = (svg, color, cls = '') => `<span class="ico ${cls}" style="--c:${color}" aria-hidden="true">${svg}</span>`;
+/** Marca de una suscripción: su foto, el logo que corresponde a su nombre o, si no hay, el icono de su categoría. */
+function recMark({ name, img, category }, cls = '') {
+  if (img) return `<span class="ico photo ${cls}" aria-hidden="true"><img src="${esc(img)}" alt=""></span>`;
+  const logo = logoFor(name);
+  if (logo) return `<span class="ico logo${logo.k ? ' dark' : ''} ${cls}" style="--c:${logo.c}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${logo.d}"/></svg></span>`;
+  const info = catInfo('gasto', category);
+  return ico(info.icon, info.color, cls);
+}
+/** Marca de un cobro ya apuntado. Si su suscripción ya no existe, vale el nombre que se guardó en la nota. */
+const chargeMark = m => recMark(S.recurring.find(r => r.id === m.rec) || { name: m.note, category: m.category || 'suscrip' });
 /** Píldora con los dos totales de una cabecera. */
 const flows = (tI, tE) => `<div class="flows">${flow('Ingresos', tI, 'in', 'up')}${flow('Gastos', tE, 'out', 'down')}</div>`;
 function flow(label, cents, cls, arrow) {
@@ -661,7 +676,7 @@ function rowMov(m) {
   const inc = m.type === 'ingreso';
   const info = catInfo(m.type, m.category), sub = m.sub ? subName(m.type, m.category, m.sub) : '';
   const name = (inc ? 'Ingreso · ' : '') + info.name + (sub ? ' · ' + sub : '');
-  return row('button', act(m.car ? 'editcar' : 'edit', m.id), ico(info.icon, info.color), esc(name),
+  return row('button', act(m.car ? 'editcar' : 'edit', m.id), m.rec ? chargeMark(m) : ico(info.icon, info.color), esc(name),
     m.rec ? repeats(esc(m.note)) : esc(m.note), (inc ? '+' : '−') + eur(m.amount), inc);
 }
 
@@ -676,10 +691,8 @@ function rowSav(m) {
   const k = SAV_KINDS[m.kind];
   const name = m.carLink ? 'Pasado a la hucha del coche' : m.rec ? 'Suscripción' : k.sign < 0 ? 'Sacado de ahorros'
     : savSrc(m) === 'nomina' ? 'Metido desde la nómina' : 'Metido en ahorros';
-  // Un cobro de suscripción lleva el icono de su categoría mientras la suscripción exista.
-  const r = m.rec && S.recurring.find(x => x.id === m.rec);
-  const id = m.carLink ? 'coche' : m.rec ? (r ? r.category : 'rec') : k.sign < 0 ? 'retirada' : savSrc(m) === 'nomina' ? 'nomina' : 'regalo';
-  return row('button', act(m.carLink ? 'editcar' : 'editsav', m.id), ico(icon(id), r ? catInfo('gasto', r.category).color : k.sign > 0 ? GREEN : LILAC), name,
+  const id = m.carLink ? 'coche' : k.sign < 0 ? 'retirada' : savSrc(m) === 'nomina' ? 'nomina' : 'regalo';
+  return row('button', act(m.carLink ? 'editcar' : 'editsav', m.id), m.rec ? chargeMark(m) : ico(icon(id), k.sign > 0 ? GREEN : LILAC), name,
     m.rec ? repeats(esc(m.note)) : esc(m.note), (k.sign > 0 ? '+' : '−') + eur(m.amount), k.sign > 0);
 }
 
@@ -705,8 +718,7 @@ function pendingCard(mk, left) {
   const fromPay = pend.filter(p => recSrc(p.r) === 'nomina'), total = fromPay.reduce((t, p) => t + p.r.amount, 0);
   return `<section class="card"><h2>Cobros fijos pendientes <button class="link" data-act="gorecs">Gestionar</button></h2>
     <div class="list">${pend.map(p => {
-      const info = catInfo('gasto', p.r.category);
-      return row('div', '', ico(info.icon, info.color), esc(p.r.name),
+      return row('div', '', recMark(p.r), esc(p.r.name),
         repeats(shortDate(p.date) + (recSrc(p.r) === 'ahorros' ? ' · de ahorros' : '')), eur(p.r.amount));
     }).join('')}</div>
     ${fromPay.length ? `<div class="sep"></div>
@@ -939,8 +951,7 @@ function recCard() {
   return `<section class="group" id="recs"><h2>Suscripciones y gastos fijos</h2><div class="card">
     <p class="kind-help">Se apuntan solos el día que toca, con la cantidad que indiques: como gasto o, si se cobran de ahorros, como dinero sacado de esa cuenta.</p>
     ${list.length ? `<div class="list">${list.map(r => {
-        const info = catInfo('gasto', r.category);
-        return row('button', act('editrec', r.id), ico(info.icon, info.color), esc(r.name),
+        return row('button', act('editrec', r.id), recMark(r), esc(r.name),
           `${recEvery(r)} · próximo ${shortDate(recDate(r, r.n))}${recSrc(r) === 'ahorros' ? ' · de ahorros' : ''}`, eur(r.amount));
       }).join('')}</div>
       <div class="sep"></div>
@@ -1010,7 +1021,7 @@ function renderSide() {
     ${accounts.length ? `<section><h2>En tus cuentas</h2>${amountHTML(eur(total), 'total')}
       ${accounts.map(([tab, name, bal]) => `<button class="acct ${tab}" data-act="tab" data-tab="${tab}">
         ${icon(tab === 'coche' ? 'coche' : 'ahorro')}<span>${name}</span><b class="${bal < 0 ? 'neg-text' : ''}">${eur(bal)}</b></button>`).join('')}</section>` : ''}
-    ${pend.length ? `<section><h2>Próximos cobros</h2>${pend.map(p => `<div class="next">${ico(icon(p.r.category), catInfo('gasto', p.r.category).color, 'xs')}
+    ${pend.length ? `<section><h2>Próximos cobros</h2>${pend.map(p => `<div class="next">${recMark(p.r, 'xs')}
       <span><b>${esc(p.r.name)}</b><small>${shortDate(p.date)}</small></span><span>${eur(p.r.amount)}</span></div>`).join('')}</section>` : ''}
   </div>`;
 }
@@ -1102,7 +1113,7 @@ function openMovForm(id) {
 function openRecForm(id) {
   const r = id && S.recurring.find(x => x.id === id);
   ui.form = r
-    ? { kind: 'rec', id: r.id, created: r.created, amount: amountText(r.amount), note: r.name, category: r.category, sub: r.sub || null, src: recSrc(r), freq: r.freq, date: recDate(r, r.n) }
+    ? { kind: 'rec', id: r.id, created: r.created, amount: amountText(r.amount), note: r.name, category: r.category, sub: r.sub || null, src: recSrc(r), freq: r.freq, date: recDate(r, r.n), img: r.img }
     : { kind: 'rec', amount: '', note: '', category: 'suscrip', sub: null, src: 'nomina', freq: 'mensual', date: today() };
   renderSheet(!r);
 }
@@ -1123,6 +1134,47 @@ function readForm() {
   f.amount = $('#f-amount').value;
   f.date = $('#f-date').value;
   f.note = $('#f-note').value;
+}
+
+const formMark = () => recMark({ name: ui.form.note, img: ui.form.img, category: ui.form.category }, 'lg');
+
+/** Deja elegir una imagen y la guarda en el formulario, recortada y reducida para que ocupe pocos KB. */
+function pickPhoto() {
+  const inp = document.createElement('input'), form = ui.form;
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.className = 'hidden';
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0];
+    inp.remove();
+    if (!file) return;
+    readPhoto(file).then(img => {
+      if (ui.form !== form) return; // se cerró el formulario mientras tanto
+      readForm();
+      form.img = img;
+      renderSheet();
+    }, () => toast('No se pudo abrir esa imagen'));
+  };
+  document.body.appendChild(inp);
+  inp.click();
+}
+/** JPEG cuadrado de 128px. Se recorta por el centro; las imágenes muy alargadas (logos) se ven enteras sobre blanco. */
+async function readPhoto(file) {
+  const url = URL.createObjectURL(file), im = new Image();
+  try {
+    im.src = url;
+    await im.decode();
+    const N = 128, w = im.naturalWidth || N, h = im.naturalHeight || N, long = Math.max(w, h), short = Math.min(w, h);
+    const k = N / (long / short > 1.8 ? long : short), c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = N;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, N, N);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, (N - w * k) / 2, (N - h * k) / 2, w * k, h * k);
+    const img = [.85, .6, .35].map(q => c.toDataURL('image/jpeg', q)).find(isPhoto);
+    if (!img) throw new Error('imagen no válida');
+    return img;
+  } finally { URL.revokeObjectURL(url); }
 }
 
 const catChip = (type, c) => `${ico(icon(c.id), catInfo(type, c.id).color, 'xs')}<span>${esc(c.name)}</span>`;
@@ -1205,8 +1257,12 @@ function renderSheet(focus) {
   const dateLabel = isRec ? (f.id ? 'Próximo cobro' : 'Primer cobro') : 'Fecha';
   const noteLabel = isRec ? 'Nombre' : 'Nota (opcional)';
   const notePh = isRec ? 'p. ej. Netflix, gimnasio, alquiler' : f.kind === 'mov' ? 'p. ej. compra semanal' : FUNDS[f.kind].placeholder;
+  const mark = !isRec ? '' : `<div class="mark"><span id="f-mark">${formMark()}</span><div>
+      <button class="secondary" data-act="fphoto">${f.img ? 'Cambiar foto' : 'Poner una foto'}</button>
+      ${f.img ? '<button class="link" data-act="fnophoto">Quitar foto</button>' : '<p class="hint">Si es un servicio conocido, como Spotify o Netflix, el logo sale solo.</p>'}</div></div>`;
   showSheet(f.kind, title, `${body}
     <label class="field"><span>${noteLabel}</span><input id="f-note" enterkeyhint="done" autocomplete="off" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
+    ${mark}
     <label class="field"><span>${dateLabel}</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
     ${isRec ? `<p class="hint">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}`,
   `${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}
@@ -1308,7 +1364,7 @@ function saveRec(f, amount) {
   const old = f.id && S.recurring.find(r => r.id === f.id);
   const same = old && old.freq === f.freq && recDate(old, old.n) === f.date;
   const r = Object.assign({ id: f.id || uid(), name, amount, category: f.category, src: f.src, freq: f.freq,
-    start: same ? old.start : f.date, n: same ? old.n : 0, created: f.created || Date.now() }, subs.length ? { sub: f.sub } : {});
+    start: same ? old.start : f.date, n: same ? old.n : 0, created: f.created || Date.now() }, subs.length ? { sub: f.sub } : {}, f.img ? { img: f.img } : {});
   upsert(S.recurring, r);
   const made = applyRecurring();
   persist();
@@ -1503,6 +1559,8 @@ const ACTIONS = {
   addrec: () => openRecForm(null),
   editrec: el => openRecForm(el.dataset.id),
   ffreq: el => { readForm(); ui.form.freq = el.dataset.v; renderSheet(); },
+  fphoto: pickPhoto,
+  fnophoto: () => { readForm(); delete ui.form.img; renderSheet(); },
   gorecs: () => { ui.tab = 'ajustes'; render('tab'); const c = $('#recs'); if (c) c.scrollIntoView(); },
 };
 
@@ -1520,6 +1578,12 @@ document.addEventListener('click', e => {
   if (el && ACTIONS[el.dataset.act]) ACTIONS[el.dataset.act](el, e);
 });
 
+// Al escribir el nombre de una suscripción, su logo aparece al momento.
+document.addEventListener('input', e => {
+  if (e.target.id !== 'f-note' || !ui.form || ui.form.kind !== 'rec') return;
+  ui.form.note = e.target.value;
+  $('#f-mark').innerHTML = formMark();
+});
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.budget) {
