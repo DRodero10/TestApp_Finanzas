@@ -35,6 +35,7 @@ app/assets/            ← LA APP (es lo único que se publica)
   manifest.webmanifest Manifiesto PWA
   icon-*.png           Iconos (cambian de nombre cuando cambia el dibujo, para que Android los renueve)
   splash/              Imágenes de carga de iPhone (apple-touch-startup-image)
+android/              App de Android que acompaña a la PWA: widget y avisos de pago (no se publica en Pages)
 .github/workflows/pages.yml   Publica app/assets en GitHub Pages en cada push a main
 app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo (ver §10)
 ```
@@ -144,9 +145,16 @@ Forma actual (ver `defaults()` para el detalle):
   dentro de la app: no los pidas a otra web (la CSP lo impide y revelaría qué servicios paga el usuario).
 - **Apuntar rápido**: `saveQuick()` guarda directamente si la frase trae cantidad y se reconoce la categoría; si no,
   abre el formulario. `guesser()` da prioridad a lo que el usuario ya apuntó y luego a `KEYWORDS`.
-- **Enlaces** (`openLink()`): `#nuevo`, `#banco` y `#apuntar=texto` los usan el acceso directo del icono, los widgets y
+- **Enlaces** (`openLink()`): `#nuevo`, `#banco`, `#apuntar=texto` y `#pagos=[[ms, céntimos, comercio], …]` los usan el acceso directo del icono, los widgets y
   las automatizaciones. Cualquier web puede abrir uno, así que **solo rellenan el formulario, nunca guardan**, y el
   texto va tras `#` para que no llegue al servidor.
+- **App de Android** (`android/`, paquete `io.finanzas.rapido`): widget y avisos de pago. **No guarda gastos**: los datos
+  viven solo en la PWA y la app le pasa los pagos con `#pagos=`, que abre la hoja de revisión del banco. No tiene permiso
+  de Internet y no debe tenerlo. `PaymentListener` solo usa el texto de las apps elegidas; de las demás guarda solo el
+  nombre del paquete. `Payment` interpreta el aviso (pruebas: `android/test.sh`). La hora identifica cada pago, así que
+  reenviarlo no lo duplica. El enlace puede quedar en el historial del navegador: no metas en él nada más. Se compila con
+  `android/build.sh`; sube `versionCode` y firma siempre con la misma clave (`finanzas-rapido.keystore` y `signing.env`,
+  que nunca se suben).
 - **Importar del banco**: cada movimiento revisado deja una huella en `bank.seen` para no volver a ofrecerlo; los que se
   dejan sin elegir vuelven a salir. Los que coinciden en cantidad y a 4 días o menos con algo apuntado (o con el próximo
   cobro fijo) se proponen como «No apuntar». Deshacer quita solo lo que añadió la última importación.

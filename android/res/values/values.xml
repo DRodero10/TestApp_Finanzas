@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Finanzas rápido</string>
+    <string name="widget_name">Añadir gasto</string>
+    <string name="widget_help">Apunta un gasto y mira los pagos pendientes de apuntar.</string>
+    <string name="listener_name">Avisos de pago</string>
+    <string name="add">+ Añadir gasto</string>
+    <color name="accent">#3446D8</color>
+    <color name="soft">#DCE0FF</color>
+    <color name="bg">#F0F3FF</color>
+    <color name="text">#221C3A</color>
+    <color name="text2">#5A5470</color>
+    <color name="icon_bg">#3446D8</color>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

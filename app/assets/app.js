@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 8;
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -1040,7 +1040,7 @@ function viewSettings() {
   <section class="group"><h2>Movimientos del banco</h2><div class="card">
     <p class="kind-help">Descarga los movimientos en la web o la app de tu banco (Excel o CSV) y ábrelos aquí. Se leen en este dispositivo y no se envían a ningún sitio.</p>
     <div class="actions"><button data-act="bank">${icon('import')}Importar movimientos</button></div>
-    ${S.bank.last ? `<button class="danger" data-act="bankundo">Deshacer la última importación del banco</button>
+    ${S.bank.last ? `<button class="danger" data-act="bankundo">Quitar los últimos movimientos importados</button>
       <p class="hint">Quita solo lo que se añadió el ${esc(shortDate(S.bank.last.date))}.</p>` : ''}
   </div></section>
   <section class="group"><h2>Copia de seguridad</h2><div class="card">
@@ -1199,16 +1199,17 @@ function saveQuick() {
 
 /**
  * Enlaces con los que otros (el acceso directo del icono, un widget, una automatización) abren la app para apuntar:
- * #nuevo, #banco y #apuntar=texto. Va tras la almohadilla para que no llegue al servidor. Un enlace puede venir de
+ * #nuevo, #banco, #apuntar=texto y #pagos=lista (los que detecta la app de Android). Va tras la almohadilla para que no llegue al servidor. Un enlace puede venir de
  * cualquier sitio: solo rellena el formulario, nunca guarda.
  */
 function openLink() {
-  const link = location.hash.match(/^#(nuevo|banco|apuntar=(.*))$/s);
+  const link = location.hash.match(/^#(nuevo|banco|apuntar=(.*)|pagos=(.*))$/s);
   if (!link) return false;
   history.replaceState(null, '', location.pathname + location.search);
   if (splash) splash.remove();
   if (link[1] === 'banco') openBank();
   else if (link[1] === 'nuevo') openDraft({});
+  else if (link[3] !== undefined) openPayments(link[3]);
   else {
     let text = '';
     try { text = decodeURIComponent(link[2]); } catch (e) { text = link[2]; }
@@ -1219,6 +1220,26 @@ function openLink() {
 }
 
 /* ---------- Importar del banco ---------- */
+
+/**
+ * Abre la hoja de revisión con los pagos de un enlace #pagos=[[hora en ms, céntimos, comercio], …]. La hora identifica el
+ * pago: si se vuelve a enviar uno ya revisado, no se ofrece otra vez.
+ */
+function openPayments(raw) {
+  let list = null;
+  try { list = parseJson(decodeURIComponent(raw)); } catch (e) { /* enlace mal formado */ }
+  const rows = (Array.isArray(list) ? list : []).slice(0, 100).map(p => {
+    const t = Array.isArray(p) ? Number(p[0]) : NaN, cents = cleanAmount(p && p[1]);
+    if (!cents || !(t > 1e12 && t <= Date.now() + 6e4)) return null;
+    return { date: ymd(new Date(t)), amount: -cents, text: cleanText(p[2], 80).trim() || 'Pago con tarjeta', key: 'pago|' + t };
+  }).filter(Boolean);
+  if (!rows.length) return toast('Ese enlace no trae ningún pago');
+  // Si ya se estaban revisando otros pagos, estos se suman a ellos.
+  const open = ui.form && ui.form.pays ? ui.form.rows : [], all = bankRows(rows);
+  const fresh = all.filter(r => !open.some(o => o.hash === r.hash));
+  ui.form = { kind: 'bank', pays: true, rows: open.concat(fresh), old: rows.length - all.length };
+  renderSheet();
+}
 
 function openBank() { ui.form = { kind: 'bank', rows: null }; renderSheet(); }
 
@@ -1250,7 +1271,7 @@ function bankRows(rows) {
   const seen = new Set(S.bank.seen), times = {}, guess = { gasto: guesser('gasto'), ingreso: guesser('ingreso') };
   const list = rows.map(r => {
     // Dos cafés iguales el mismo día son dos movimientos: se numeran.
-    const base = `${r.date}|${r.amount}|${plain(r.text)}`, n = times[base] = (times[base] || 0) + 1;
+    const base = r.key || `${r.date}|${r.amount}|${plain(r.text)}`, n = times[base] = (times[base] || 0) + 1;
     return Object.assign({ hash: bankHash(base + '|' + n), note: cleanConcept(r.text), v: '', dup: false }, r);
   }).filter(r => !seen.has(r.hash) && r.date <= today());
   // Todo lo que ya entra o sale de la cuenta corriente, para emparejar uno a uno por cantidad y fecha cercana.
@@ -1260,7 +1281,8 @@ function bankRows(rows) {
     .concat(S.car.movements.filter(m => m.src !== 'ahorros').map(m => ({ date: m.date, amount: m.kind === 'blablacar' ? m.amount : -m.amount })));
   const byAmount = new Map();
   for (const p of pool) byAmount.set(p.amount, (byAmount.get(p.amount) || []).concat(p));
-  for (let gap = 0; gap <= 4; gap++) for (const r of list) {
+  // Los pagos del móvil traen su fecha exacta; con más margen, el café de ayer taparía el de hoy.
+  for (let gap = 0; gap <= (rows[0] && rows[0].key ? 0 : 4); gap++) for (const r of list) {
     const hit = !r.dup && (byAmount.get(r.amount) || []).find(p => !p.used && Math.abs(dayNumber(p.date) - dayNumber(r.date)) === gap);
     if (hit) { hit.used = r.dup = true; r.v = '-'; }
   }
@@ -1293,14 +1315,14 @@ function renderBank() {
       <li>Elige aquí ese archivo.</li><li>Revisa las categorías y pulsa Apuntar.</li></ol>
     <p class="note">El archivo se lee en este dispositivo y no se envía a ningún sitio. Puedes importar cuando quieras: lo que ya revisaste no vuelve a salir.</p>`,
   '<button class="primary" data-act="bankfile">Elegir archivo</button>');
-  if (!f.rows.length) return showSheet('bank', 'Importar del banco', empty('No hay nada nuevo.', 'list', 'Ya habías revisado todos los movimientos de ese archivo.'), '<button class="primary" data-act="close">Cerrar</button>');
+  if (!f.rows.length) return showSheet('bank', f.pays ? 'Pagos del móvil' : 'Importar del banco', empty('No hay nada nuevo.', 'list', f.pays ? 'Ya habías revisado esos pagos.' : 'Ya habías revisado todos los movimientos de ese archivo.'), '<button class="primary" data-act="close">Cerrar</button>');
   const part = (title, help, test) => {
     const rows = f.rows.map((r, i) => [r, i]).filter(([r]) => test(r));
     return rows.length ? `<h4>${title} (${rows.length})</h4>${help ? `<p class="kind-help">${help}</p>` : ''}<div class="list">${rows.map(([r, i]) => `
       <label class="bank-row"><span class="rt"><span class="rn">${esc(r.note)}</span><span class="rs">${shortDate(r.date)}</span></span>
         <span class="ra ${r.amount > 0 ? 'pos' : ''}">${eurSigned(r.amount)}</span><select data-bank="${i}"${r.v ? '' : ' class="todo"'}>${bankOptions(r)}</select></label>`).join('')}</div>` : '';
   };
-  showSheet('bank', 'Revisa los movimientos', part('Elige la categoría', 'Al elegir una, se pone también en los demás del mismo sitio. Lo que dejes sin elegir no se apunta y volverá a salir la próxima vez.', r => !r.v)
+  showSheet('bank', f.pays ? 'Pagos por apuntar' : 'Revisa los movimientos', part('Elige la categoría', 'Al elegir una, se pone también en los demás del mismo sitio. ' + (f.pays ? 'Lo que dejes sin elegir no se apunta.' : 'Lo que dejes sin elegir no se apunta y volverá a salir la próxima vez.'), r => !r.v)
     + part('Categoría propuesta', '', r => r.v && !r.dup) + part('Parece que ya están apuntados', 'Coinciden en cantidad y fecha con algo que ya tienes o con un gasto fijo que está al caer. Si no es el mismo, elige su categoría.', r => r.dup)
     + (f.old ? `<p class="hint">${f.old} ${f.old > 1 ? 'movimientos ya revisados no se muestran' : 'movimiento ya revisado no se muestra'}.</p>` : ''),
   `<button class="primary" data-act="banksave">${bankLabel()}</button>`);
@@ -1338,13 +1360,13 @@ function saveBank() {
 /** Quita solo lo que añadió la última importación del banco; lo apuntado después se conserva. */
 function undoBank() {
   const last = S.bank.last;
-  if (!last || !confirm(`Se quitarán los movimientos que importaste del banco el ${shortDate(last.date)}. ¿Continuar?`)) return;
+  if (!last || !confirm(`Se quitarán los movimientos que añadiste de golpe el ${shortDate(last.date)}. ¿Continuar?`)) return;
   const ids = new Set(last.ids), seen = new Set(last.seen), keep = m => !ids.has(m.id);
   for (const box of [S, S.savings, S.car]) box.movements = box.movements.filter(keep);
   S.bank = { seen: S.bank.seen.filter(h => !seen.has(h)), last: null };
   persist();
   render();
-  toast('Importación del banco deshecha');
+  toast('Movimientos quitados');
 }
 
 function openRecForm(id) {
@@ -2006,4 +2028,4 @@ if (splash && !reducedMotion() && getComputedStyle(splash).display !== 'none') {
   splash.addEventListener('animationstart', onLeave);
 } else render('tab');
 openLink();
-addEventListener('hashchange', () => { if (!ui.form || ui.form.kind !== 'bank') openLink(); });
+addEventListener('hashchange', openLink);

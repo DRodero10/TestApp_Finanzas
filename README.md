@@ -21,6 +21,12 @@ Si eres un agente de IA, lee [AGENTS.md](AGENTS.md) antes de tocar el código.
 - **Copias de seguridad.** El archivo que genera *Exportar copia* contiene tus datos en claro: guárdalo en un
   sitio privado.
 
+## App de Android «Finanzas rápido» (opcional)
+
+En `android/`. Añade un widget y detecta los pagos en las notificaciones de las apps que elijas, para apuntarlos en la
+web app con un toque. No tiene permiso de Internet y no guarda tus gastos. Se compila con `android/build.sh`; su clave de
+firma no se sube al repositorio.
+
 ## Envoltorio Android (en desuso)
 
 `./build.sh` generaba un APK que cargaba la misma web en un WebView. Ya no se usa: en Android se instala la PWA.
