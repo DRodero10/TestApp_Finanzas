@@ -2,9 +2,10 @@
 <resources>
     <string name="app_name">Finanzas</string>
     <string name="widget_name">Añadir gasto</string>
-    <string name="widget_help">Apunta un gasto y mira los pagos pendientes de apuntar.</string>
+    <string name="widget_help">Apunta un gasto sin abrir la app. Encógelo para dejar solo el botón.</string>
     <string name="listener_name">Avisos de pago</string>
-    <string name="add">+ Añadir gasto</string>
+    <string name="add">Añadir gasto</string>
+    <string name="ask">Apuntar gasto…</string>
     <color name="accent">#3446D8</color>
     <color name="soft">#DCE0FF</color>
     <color name="bg">#F0F3FF</color>
@@ -18,5 +19,29 @@
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <!-- La página pinta la tarjeta; Android oscurece el fondo desde el primer momento. -->
+    <style name="PopTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowAnimationStyle">@style/PopFade</item>
+    </style>
+    <style name="PopFade">
+        <item name="android:activityOpenEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@android:anim/fade_out</item>
+        <item name="android:taskOpenEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@android:anim/fade_out</item>
+        <item name="android:windowEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:windowExitAnimation">@android:anim/fade_out</item>
     </style>
 </resources>

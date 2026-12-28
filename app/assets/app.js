@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 8;
-const APP_VERSION = '3.4';
+const APP_VERSION = '3.5';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -315,7 +315,24 @@ function native(name, ...args) {
   try { if (window.Android && window.Android[name]) return window.Android[name](...args); } catch (e) { /* sin ella */ }
 }
 
+/** La ventanita que abre el widget (ver «Ventanita del widget»): esta misma página, sin las pestañas. */
+const POP = native('popup') === true;
+
 let S = migrate(parseJson(store.load()));
+
+/**
+ * En la APK, la app y la ventanita del widget comparten el archivo de datos. Si la otra ha guardado algo, se vuelve a leer
+ * antes de seguir: guardar lo que había en memoria lo borraría. Devuelve si había cambios.
+ */
+function syncData() {
+  if (native('dataChanged') !== true) return false;
+  const d = parseJson(store.load());
+  if (!d) return false;
+  S = migrate(d);
+  periodCache = null;
+  return true;
+}
+window.onDataChanged = () => { if (syncData()) render(); };
 
 function persist() {
   periodCache = null;
@@ -769,18 +786,78 @@ function frequent() {
   return [...groups.values()].filter(g => g.n > 1).sort((a, b) => b.n - a.n || b.m.date.localeCompare(a.m.date)).slice(0, 6).map(g => g.m);
 }
 
+const quickInput = () => `<div class="q-in"><input id="q" enterkeyhint="done" autocomplete="off" maxlength="120" placeholder="12,50 mercadona" aria-label="Cantidad y en qué">
+      <button data-act="quick">Apuntar</button></div>`;
+const quickChips = often => (often.length ? `<div class="chips">${often.map(m => `<button class="chip" data-act="again" data-id="${esc(m.id)}">${ico(icon(m.category), catInfo('gasto', m.category).color, 'xs')}<span>${
+  esc(m.note || (m.sub ? subName('gasto', m.category, m.sub) : catInfo('gasto', m.category).name))}</span></button>`).join('')}</div>` : '');
+
 /** Tarjeta para apuntar escribiendo una frase, repetir un gasto habitual o traer los movimientos del banco. */
 function quickCard() {
   const last = ui.quickId && S.movements.find(m => m.id === ui.quickId), often = frequent();
   return `<section class="card quick"><h2>Apuntar rápido <button class="link" data-act="bank">Importar del banco</button></h2>
-    <div class="q-in"><input id="q" enterkeyhint="done" autocomplete="off" maxlength="120" placeholder="12,50 mercadona" aria-label="Cantidad y en qué">
-      <button data-act="quick">Apuntar</button></div>
+    ${quickInput()}
     ${last ? `<p class="q-last"><span>${eur(last.amount)} en ${esc(catInfo('gasto', last.category).name)}${last.date === today() ? '' : ' · ' + shortDate(last.date)}</span>
       <button class="link" data-act="edit" data-id="${esc(last.id)}">Cambiar</button></p>` : ''}
-    ${often.length ? `<div class="chips">${often.map(m => `<button class="chip" data-act="again" data-id="${esc(m.id)}">${ico(icon(m.category), catInfo('gasto', m.category).color, 'xs')}<span>${
-      esc(m.note || (m.sub ? subName('gasto', m.category, m.sub) : catInfo('gasto', m.category).name))}</span></button>`).join('')}</div>` : ''}
+    ${quickChips(often)}
   </section>`;
 }
+
+/* ---------- Ventanita del widget (solo APK) ----------
+   QuickActivity abre esta misma página con fondo transparente: solo se ve la tarjeta «Apuntar rápido» y, si hace falta, la
+   hoja de siempre. Al guardar lo confirma y se cierra sola. */
+
+const pop = { done: null, direct: false };
+let popTimer;
+
+/** Pinta la tarjeta o, si se acaba de guardar algo, la confirmación. `enter` la anima. */
+function renderPop(enter) {
+  const box = $('#pop'), often = frequent(), n = ui.pays = pendingPays().length, d = pop.done;
+  clearTimeout(popTimer);
+  box.className = '';
+  box.innerHTML = d ? `<section class="card pop-done" role="status"><svg class="tick" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="26"/><path d="M15 27l8 8 15-17"/></svg>
+      <h2>${esc(d.title)}</h2>${d.sub ? `<p>${esc(d.sub)}</p>` : ''}
+      ${d.act ? `<button class="link" data-act="${d.act}" data-id="${esc(d.id)}">Cambiar</button>` : ''}</section>`
+    : `<section class="card quick" role="dialog" aria-label="Apuntar rápido"><h2>Apuntar rápido <button class="x" data-act="popclose" aria-label="Cerrar">${icon('x')}</button></h2>
+      ${quickInput()}${quickChips(often)}
+      <div class="pop-foot">${n ? `<button class="pop-pays" data-act="pays"><b>${n}</b>${n > 1 ? 'pagos' : 'pago'} por apuntar</button>` : ''}<button class="link" data-act="openapp">Abrir la app</button></div></section>`;
+  if (enter) { void box.offsetWidth; box.className = 'in'; }
+  if (d) popTimer = setTimeout(popClose, 2600);
+  else if (enter) { $('#q').focus({ preventScroll: true }); native('showKeyboard'); }
+}
+
+function popDone(title, sub, act, id) {
+  pop.done = { title, sub, act, id };
+  pop.direct = false;
+  if (document.activeElement) document.activeElement.blur();
+  renderPop('in');
+}
+
+/** Tras guardar un movimiento en la ventanita. Si no se pudo, persist() ya ha avisado y se deja todo como estaba. */
+function popSaved(ok, m, act, name) {
+  if (!ok) return popReload();
+  pop.direct = false;
+  if (ui.form) closeSheet();
+  const mk = curMonth(), left = sum(incomes(mk)) - sum(expenses(mk)) - sum(toSavings(mk));
+  popDone(`${eur(m.amount)} · ${name}`, left > 0 ? `Te quedan ${eur(left)} este mes` : '', act, m.id);
+}
+function popReload() {
+  const d = parseJson(store.load());
+  if (d) { S = migrate(d); periodCache = null; }
+}
+
+function popClose() {
+  clearTimeout(popTimer);
+  if (document.activeElement) document.activeElement.blur();
+  document.body.classList.add('pop-out');
+  setTimeout(() => native('exit'), reducedMotion() ? 0 : 170);
+}
+/** Se ha tocado otra vez el widget con la ventanita aún abierta. */
+window.onPopOpen = () => {
+  document.body.classList.remove('pop-out');
+  if (ui.form) return;
+  pop.done = null;
+  renderPop('in');
+};
 
 /** Tarjeta de los pagos que la app de Android ha detectado y faltan por apuntar. */
 function paysCard() {
@@ -1117,6 +1194,7 @@ let enterTimer;
  * la app y al cambiar de pestaña o de periodo, nunca al filtrar, editar o volver a la app.
  */
 function render(enter) {
+  if (POP) return renderPop(enter);
   const views = { mes: viewMonth, anio: viewYear, coche: viewCar, ahorros: viewSavings, ajustes: viewSettings };
   const view = $('#view');
   stopCount();
@@ -1223,7 +1301,8 @@ function saveQuick() {
   const m = Object.assign({ id: uid(), type: 'gasto', category: g.category, amount, date, note: q.note, created: Date.now() }, g.sub ? { sub: g.sub } : {});
   S.movements.push(m);
   ui.quickId = m.id;
-  persist();
+  const ok = persist();
+  if (POP) return popSaved(ok, m, 'edit', catInfo('gasto', m.category).name);
   renderSaved();
   toast('Apuntado en ' + catInfo('gasto', m.category).name + (periodOf(date) === ui.month ? '' : ' (' + monthLabel(periodOf(date)) + ')'));
 }
@@ -1243,7 +1322,10 @@ function openLink() {
   else if (link[3] !== undefined) {
     let list = null;
     try { list = parseJson(decodeURIComponent(link[3])); } catch (e) { /* enlace mal formado */ }
+    // En la ventanita, si no se estaba usando ya, la hoja de pagos es lo único que hay.
+    if (POP && !ui.form && !$('#pop').innerHTML) pop.direct = true;
     openPayments(list);
+    if (pop.direct && !ui.form) { pop.direct = false; renderPop('in'); }
   }
   else {
     let text = '';
@@ -1274,7 +1356,7 @@ function paymentsDone(times) {
 
 /** La app de Android avisa al volver a ella o al llegar un pago: se actualiza la tarjeta sin perder lo escrito. */
 window.onPaymentsChanged = () => {
-  if (ui.form || ui.tab !== 'mes' || pendingPays().length === ui.pays) return;
+  if (ui.form || ui.tab !== 'mes' || pop.done || pendingPays().length === ui.pays) return;
   const q = $('#q'), focused = q && document.activeElement === q, y = scrollY;
   const text = q && q.value, from = q && q.selectionStart, to = q && q.selectionEnd;
   render();
@@ -1461,9 +1543,11 @@ function saveBank() {
   S.bank.seen = S.bank.seen.slice(-SEEN_MAX);
   if (n) S.bank.last = { date: today(), ids, seen: rows.map(r => r.hash) };
   const saved = persist(), pays = ui.form.pays;
+  pop.direct = false;
   closeSheet();
   // Los pagos con destino (también «No apuntar») dejan de estar pendientes, solo si se han podido guardar.
   if (pays && saved) paymentsDone(rows.map(r => r.key.slice(5)));
+  if (POP) return saved ? popDone(n ? `${n} ${n > 1 ? 'pagos apuntados' : 'pago apuntado'}` : 'Guardado') : popReload();
   render();
   toast(n ? `${n} ${n > 1 ? 'movimientos apuntados' : 'movimiento apuntado'}` : 'Guardado');
 }
@@ -1572,6 +1656,9 @@ function showSheet(kind, title, body, foot) {
     <div class="sh-body">${body}</div>
     <div class="sh-foot">${foot}</div>`;
   clearTimeout(sheetTimer);
+  clearTimeout(popTimer);
+  pop.done = null;
+  document.body.classList.remove('pop-out');
   lockScroll();
   sheet.classList.remove('hidden', 'closing');
   fitViewport();
@@ -1678,6 +1765,8 @@ function closeSheet() {
   // El foco vuelve a donde estaba (después de repintar, si se ha guardado algo).
   const back = opener;
   if (back) setTimeout(() => { const el = !ui.form && $(back); if (el) el.focus({ preventScroll: true }); });
+  if (POP && pop.direct) return popClose(); // se abrió solo para revisar pagos: detrás no hay nada
+  if (POP) renderPop();
   if (reducedMotion()) return sheet.classList.add('hidden');
   sheet.classList.add('closing');
   sheetTimer = setTimeout(() => { sheet.classList.add('hidden'); sheet.classList.remove('closing'); }, 230);
@@ -1717,7 +1806,12 @@ function saveForm() {
     upsert(arr, Object.assign(base, { kind: f.fk }, SOURCES[f.fk] ? { src: f.src } : {},
       old && old.rec && f.fk === 'retirada' ? { rec: old.rec } : {}));
   }
-  persist();
+  const ok = persist();
+  if (POP) {
+    const [act, name] = f.kind === 'car' ? ['editcar', CAR_KINDS[f.fk].name] : f.kind === 'sav' ? ['editsav', SAV_KINDS[f.fk].name]
+      : f.type === 'ahorro' ? ['editsav', 'Ahorros'] : ['edit', catInfo(f.type, f.category).name];
+    return popSaved(ok, base, act, name);
+  }
   const shown = ui.tab === 'coche' ? ui.carMonth : ui.tab === 'ahorros' ? ui.savMonth : ui.month;
   closeSheet();
   renderSaved();
@@ -1944,6 +2038,8 @@ const ACTIONS = {
   bankfile: pickBank,
   banksave: saveBank,
   bankundo: undoBank,
+  popclose: (el, e) => { if (el.id !== 'pop' || e.target === el) popClose(); },
+  openapp: () => native('openApp'),
   gorecs: () => { ui.tab = 'ajustes'; render('tab'); const c = $('#recs'); if (c) c.scrollIntoView(); },
 };
 
@@ -2026,7 +2122,7 @@ document.addEventListener('pointerover', e => {
 addEventListener('resize', hideTip);
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') return tipTarget ? hideTip() : ui.form && closeSheet();
+  if (e.key === 'Escape') return tipTarget ? hideTip() : ui.form ? closeSheet() : POP && popClose();
   if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
   e.preventDefault();
   if (e.target.id === 'q') return saveQuick();
@@ -2103,6 +2199,7 @@ function unlockScroll() {
 window.handleBack = () => {
   if (tipTarget) return hideTip();
   if (ui.form) return closeSheet();
+  if (POP) return popClose();
   if (ui.tab !== 'mes') { ui.tab = 'mes'; return render('tab'); }
   if (window.Android) Android.exit();
 };
@@ -2125,7 +2222,9 @@ if (!window.Android && /^https?:$/.test(location.protocol)) {
 // Cobros de suscripciones que hayan llegado desde la última vez (también al volver a la app otro día).
 if (applyRecurring()) persist();
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !ui.form && applyRecurring()) { persist(); render(); }
+  if (document.visibilityState !== 'visible') return;
+  const fresh = syncData();
+  if (!ui.form && applyRecurring()) { persist(); render(); } else if (fresh) render();
 });
 
 fitViewport();
@@ -2133,7 +2232,14 @@ fitViewport();
 /* Pantalla de carga (#splash en index.html, animada solo con CSS). Debajo se pinta ya el estado final y la entrada
    se anima cuando la pantalla empieza a irse; si ese aviso no llegara, no falta nada. */
 const splash = $('#splash');
-if (splash && !reducedMotion() && getComputedStyle(splash).display !== 'none') {
+if (POP) {
+  splash.remove();
+  document.body.classList.add('pop');
+  $('#pop').style.setProperty('--pt', Math.round(innerHeight * .15) + 'px');
+  // La página se carga invisible; ready() la enseña y entonces entra la tarjeta (o la hoja, si trae pagos).
+  if (!/^#pagos=/.test(location.hash)) renderPop('in');
+  native('ready');
+} else if (splash && !reducedMotion() && getComputedStyle(splash).display !== 'none') {
   render();
   const first = ui.month;
   const onLeave = e => {

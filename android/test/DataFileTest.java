@@ -57,6 +57,13 @@ public class DataFileTest {
         put("data.json", "");
         eq("vacío usa la copia", d.load(), "{1ñ}");
 
+        DataFile otra = new DataFile(dir, s -> s.startsWith("{") && s.endsWith("}"));
+        otra.load();
+        eq("nadie ha guardado", d.changed() + " " + otra.changed(), "false false");
+        otra.save("{2}");
+        eq("ha guardado la otra", d.changed() + " " + otra.changed(), "true false");
+        d.load();
+        eq("ya leído", d.changed(), false);
         System.out.println(bad == 0 ? "OK" : bad + " fallos");
         System.exit(bad == 0 ? 0 : 1);
     }

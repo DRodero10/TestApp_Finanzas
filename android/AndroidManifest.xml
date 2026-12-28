@@ -6,8 +6,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.finanzas.rapido"
-    android:versionCode="2"
-    android:versionName="3.4">
+    android:versionCode="3"
+    android:versionName="3.5">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -38,6 +38,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- La ventanita del widget: encima de lo que haya, sin abrir la app -->
+        <activity
+            android:name=".QuickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/PopTheme"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity android:name=".AlertsActivity" android:exported="false" />
 

@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 1, REQ_IMPORT = 2, REQ_FILE = 3;
     private static final int MAX_IMPORT = 20_000_000;
 
-    private WebView web;
+    WebView web;
     private DataFile data;
     private boolean loaded;
     private final List<String> queued = new ArrayList<>(); // JS a la espera de que cargue la página
@@ -60,7 +60,8 @@ public class MainActivity extends Activity {
         data = new DataFile(getFilesDir(), MainActivity::isObject);
 
         web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.bg));
+        web.setBackgroundColor(popup() ? Color.TRANSPARENT : getColor(R.color.bg));
+        if (popup()) web.setAlpha(0); // hasta ready()
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -80,7 +81,7 @@ public class MainActivity extends Activity {
     }
 
     /** El enlace que trae el intent, solo una vez. La actividad es exportada: solo vale para rellenar el formulario. */
-    private static String takeHash(Intent i) {
+    static String takeHash(Intent i) {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
         String h = i.getStringExtra(EXTRA_HASH);
         i.removeExtra(EXTRA_HASH);
@@ -94,14 +95,28 @@ public class MainActivity extends Activity {
         if (hash != null) js("location.hash = " + quote(hash));
     }
 
+    /** La ventanita del widget es esta misma pantalla en pequeño (ver QuickActivity). */
+    boolean popup() {
+        return false;
+    }
+
+    /** Sale de la pantalla cuando la página no tiene nada más que cerrar. */
+    void leave() {
+        moveTaskToBack(true);
+    }
+
+    void showKeyboard() {
+    }
+
     /** Ejecuta en la página, o cuando termine de cargar. */
-    private void js(String code) {
+    void js(String code) {
         if (loaded) web.evaluateJavascript(code, null);
         else queued.add(code);
     }
 
     private void pageReady() {
         loaded = true;
+        web.setAlpha(1);
         for (String code : queued) web.evaluateJavascript(code, null);
         queued.clear();
     }
@@ -242,7 +257,39 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exit() {
-            app.runOnUiThread(() -> app.moveTaskToBack(true));
+            app.runOnUiThread(app::leave);
+        }
+
+        /** Si otra pantalla ha guardado datos que esta no ha leído. */
+        @JavascriptInterface
+        public boolean dataChanged() {
+            return app.data.changed();
+        }
+
+        @JavascriptInterface
+        public boolean popup() {
+            return app.popup();
+        }
+
+        /** La ventanita ya está pintada: se puede enseñar. */
+        @JavascriptInterface
+        public void ready() {
+            app.runOnUiThread(() -> {
+                if (app.web != null) app.web.setAlpha(1);
+            });
+        }
+
+        @JavascriptInterface
+        public void showKeyboard() {
+            app.runOnUiThread(app::showKeyboard);
+        }
+
+        @JavascriptInterface
+        public void openApp() {
+            app.runOnUiThread(() -> {
+                Links.open(app, MainActivity.class, null);
+                if (app.popup()) app.leave();
+            });
         }
 
         /** [[hora en ms, céntimos, "comercio", "normal"|"coche"|"ahorros"], …] de los pagos por apuntar. */
@@ -276,7 +323,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setBars(String color) {
-            if (color == null || !color.matches("#[0-9a-fA-F]{6}")) return;
+            if (app.popup() || color == null || !color.matches("#[0-9a-fA-F]{6}")) return;
             app.runOnUiThread(() -> app.bars(Color.parseColor(color)));
         }
     }
@@ -368,11 +415,11 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         // La página cierra primero lo que tenga abierto y llama a Android.exit() cuando no queda nada.
         if (!loaded) {
-            moveTaskToBack(true);
+            leave();
             return;
         }
         web.evaluateJavascript("window.handleBack ? (window.handleBack(), true) : false", v -> {
-            if (!"true".equals(v)) moveTaskToBack(true);
+            if (!"true".equals(v)) leave();
         });
     }
 
@@ -387,7 +434,10 @@ public class MainActivity extends Activity {
         super.onResume();
         if (web == null) return;
         web.onResume();
-        if (loaded) js("window.onPaymentsChanged && window.onPaymentsChanged()");
+        if (!loaded) return;
+        // Primero los datos: puede que la ventanita del widget haya guardado algo.
+        js("window.onDataChanged && window.onDataChanged()");
+        js("window.onPaymentsChanged && window.onPaymentsChanged()");
     }
 
     private void closeWeb() {

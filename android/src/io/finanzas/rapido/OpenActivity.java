@@ -9,7 +9,7 @@ import android.os.Bundle;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Pasarela invisible entre un toque (widget o aviso) y la app. Los pagos siguen pendientes hasta revisarlos allí. */
+/** Pasarela invisible entre un toque (widget o aviso) y la ventanita. Los pagos siguen pendientes hasta revisarlos allí. */
 public class OpenActivity extends Activity {
     private static final String WHAT = "what";
     static final long NEW = 0, PENDING = -1; // o la hora que identifica un pago
@@ -33,7 +33,7 @@ public class OpenActivity extends Activity {
             if (what == PENDING || it.t == what) send.add(it);
         // Si hay demasiados para un enlace, van primero los más antiguos; el resto sigue pendiente.
         if (send.size() > Links.MAX) send = send.subList(0, Links.MAX);
-        Links.open(this, send.isEmpty() ? "#nuevo" : Links.payments(store, send));
+        Links.open(this, QuickActivity.class, send.isEmpty() ? null : Links.payments(store, send));
         finish();
     }
 }

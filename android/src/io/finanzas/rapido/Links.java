@@ -9,7 +9,7 @@ import org.json.JSONArray;
 import java.util.List;
 import java.util.Locale;
 
-/** Abre la app con un enlace (#nuevo o #pagos=…), que la página lee y con el que solo rellena el formulario. */
+/** Abre la app o la ventanita, si acaso con un enlace (#pagos=…), que la página lee y con el que solo rellena el formulario. */
 final class Links {
     static final int MAX = 60; // pagos por enlace
 
@@ -24,8 +24,8 @@ final class Links {
         return "#pagos=" + Uri.encode(json(store, items).toString());
     }
 
-    static void open(Context c, String hash) {
-        c.startActivity(new Intent(c, MainActivity.class).putExtra(MainActivity.EXTRA_HASH, hash)
+    static void open(Context c, Class<? extends MainActivity> where, String hash) {
+        c.startActivity(new Intent(c, where).putExtra(MainActivity.EXTRA_HASH, hash)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 

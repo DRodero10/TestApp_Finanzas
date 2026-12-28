@@ -528,6 +528,45 @@ body:is(.sheet-open, .kb) #toast { top: calc(var(--vvt, 0px) + 8px + env(safe-ar
   .year button { min-height: 84px; }
 }
 
+/* ---------- Ventanita del widget (solo APK) ----------
+   El fondo es transparente: lo oscurece Android, que así responde al toque antes de que cargue la página. */
+#pop { display: none; }
+html:has(body.pop) { scrollbar-gutter: auto; }
+body.pop { background: transparent; overflow: hidden; }
+.pop #view, .pop #side, .pop #tabs, .pop #fab, .pop::before { display: none; }
+.pop .backdrop { background: transparent; }
+/* La tarjeta va a una altura fija (--pt, según la pantalla al abrir) para no saltar al salir el teclado; si no cabe, sube. */
+.pop #pop { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); display: flex; flex-direction: column; align-items: center; padding: 8px 16px; }
+#pop::before { content: ""; flex: 0 1 var(--pt, 15vh); }
+#pop .card { flex: 0 0 auto; width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; margin: 0; padding: 18px; border-radius: 30px;
+  box-shadow: 0 24px 60px rgba(35, 27, 58, .3); }
+#pop .card h2 { font-size: 19px; flex-wrap: nowrap; }
+#pop .x { margin-left: auto; width: 40px; height: 40px; }
+#pop .chip { min-height: 38px; }
+.sheet-open #pop { visibility: hidden; }
+.pop-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; min-height: 40px; }
+.pop-foot .link { padding: 10px 0; }
+.pop-pays { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 8px; border-radius: 999px; background: var(--soft); font-size: 13.5px; font-weight: 600; }
+.pop-pays b { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 13px; background: var(--accent); color: #fff; font-size: 13px; }
+#pop .pop-done { width: auto; min-width: 250px; padding: 26px 28px 16px; text-align: center; }
+#pop .pop-done h2 { justify-content: center; flex-wrap: wrap; margin: 14px 0 0; }
+.pop-done p { margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
+.pop-done .link { display: block; margin: 8px auto 0; padding: 10px 16px; }
+.tick { width: 60px; height: 60px; fill: none; }
+.tick circle { fill: #5fd08f; }
+.tick path { stroke: var(--text); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 36; }
+#pop.in .card { animation: pop-in .38s cubic-bezier(.2, 1.25, .4, 1) backwards; }
+#pop.in .card.quick > * { animation: in-tab .3s .08s ease-out backwards; }
+#pop.in .card.quick > :nth-child(3) { animation-delay: .13s; }
+#pop.in .card.quick > :nth-child(4) { animation-delay: .18s; }
+#pop.in .tick circle { transform-origin: center; animation: pop-in .4s .05s cubic-bezier(.2, 1.4, .4, 1) backwards; }
+#pop.in .tick path { animation: tick .3s .25s ease-out backwards; }
+.pop-out #pop .card { animation: pop-out .17s ease-in forwards !important; }
+.pop-out .panel { animation: down .17s ease-in forwards; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(24px) scale(.86); } }
+@keyframes pop-out { to { opacity: 0; transform: translateY(10px) scale(.92); } }
+@keyframes tick { from { stroke-dashoffset: 36; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

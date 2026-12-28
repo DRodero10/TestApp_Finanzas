@@ -28,7 +28,7 @@ Si eres un agente de IA, lee [AGENTS.md](AGENTS.md) antes de tocar el código.
 
 ## APK «Finanzas» para Android
 
-En `android/` (paquete `io.finanzas.rapido`). Lleva dentro la app (`app/assets`), un widget y la detección de pagos en
+En `android/` (paquete `io.finanzas.rapido`). Lleva dentro la app (`app/assets`), un widget que apunta gastos en una ventanita sin abrir la app y la detección de pagos en
 las notificaciones de las apps que elijas, para apuntarlos con un toque. No tiene permiso de Internet y guarda los
 datos en `files/data.json`, con una copia anterior (`data.json.bak`).
 

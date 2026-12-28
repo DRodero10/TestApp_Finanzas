@@ -27,7 +27,7 @@
   <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/bloques-1206x2622.png">
   <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="splash/bloques-1320x2868.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=3.4">
+  <link rel="stylesheet" href="style.css?v=3.5">
   <!-- Pantalla de carga: estilos aquí, y solo CSS, para que se vea antes de que llegue el resto de la app -->
   <style>
     /* El color base es el background_color del manifiesto: así no hay corte al pasar de la pantalla del sistema. */
@@ -73,6 +73,9 @@
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>Ajustes</button>
   </nav>
 
+  <!-- Ventanita del widget de la APK (vacía en la app) -->
+  <div id="pop" data-act="popclose"></div>
+
   <div id="sheet" class="hidden">
     <div class="backdrop" data-act="close"></div>
     <div class="panel" id="panel"></div>
@@ -81,8 +84,8 @@
   <div id="tip" class="hidden"></div>
   <div id="toast" class="hidden"></div>
 
-  <script src="logos.js?v=3.4"></script>
-  <script src="rapido.js?v=3.4"></script>
-  <script src="app.js?v=3.4"></script>
+  <script src="logos.js?v=3.5"></script>
+  <script src="rapido.js?v=3.5"></script>
+  <script src="app.js?v=3.5"></script>
 </body>
 </html>

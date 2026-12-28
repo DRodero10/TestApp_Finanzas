@@ -22,6 +22,8 @@ final class DataFile {
 
     private final File data, tmp, bak, bakTmp, dir;
     private final Check check;
+    private static int version; // sube con cada guardado, sea de la app o de la ventanita del widget
+    private int seen;
 
     DataFile(File dir, Check check) {
         this.dir = dir;
@@ -35,11 +37,19 @@ final class DataFile {
     /** Lo guardado, o "" si no hay nada que se pueda leer. */
     String load() {
         synchronized (DataFile.class) {
+            seen = version;
             String s = read(data);
             if (s != null) return s;
             if (data.length() > 0) keepDamaged();
             s = read(bak);
             return s == null ? "" : s;
+        }
+    }
+
+    /** Si otra pantalla ha guardado desde la última vez que esta leyó o guardó. */
+    boolean changed() {
+        synchronized (DataFile.class) {
+            return seen != version;
         }
     }
 
@@ -55,7 +65,9 @@ final class DataFile {
                 } else if (data.length() > 0 && !keepDamaged()) {
                     return false;
                 }
-                return tmp.renameTo(data);
+                if (!tmp.renameTo(data)) return false;
+                seen = ++version;
+                return true;
             } catch (IOException e) {
                 return false;
             }

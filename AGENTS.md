@@ -113,11 +113,20 @@ actualizan solas.
 | `pendingPayments()` | Texto JSON `[[ms, céntimos, "comercio", cuenta], …]` con los pagos detectados sin apuntar. `cuenta`: `normal`, `coche` o `ahorros` (ausente u otro valor: `normal`). |
 | `paymentsDone("ms,ms,…")` | Marca esos pagos como resueltos: apuntados, «No apuntar», ya revisados o no válidos. |
 | `openAlerts()` | Abre la pantalla nativa «Widget y avisos de pago» (Ajustes solo la muestra si existe). |
+| `dataChanged()` | Si la otra pantalla (app o ventanita) ha guardado datos que esta no ha leído. |
+| `popup()` | `true` en la ventanita del widget; se mira una vez, en `POP`. |
+| `ready()`, `showKeyboard()`, `openApp()` | De la ventanita: enseñarla ya pintada, sacar el teclado y pasar a la app entera. |
 | `setBars("#rrggbb")` | Color de las barras del sistema: el `--bg` de la pestaña, en cada `render()`. |
 
-La parte nativa llama a `window.onPaymentsChanged()` al volver a primer plano o al llegar un pago (actualiza la tarjeta
+La parte nativa llama a `window.onDataChanged()` al volver a primer plano, a `window.onPopOpen()` si se toca el widget con
+la ventanita abierta, a `window.onPaymentsChanged()` al volver a primer plano o al llegar un pago (actualiza la tarjeta
 «Tienes N pagos por apuntar» de Mes, que abre como mucho 60, los más antiguos primero), a `window.handleBack()` con el
 botón atrás y cambia `location.hash` a `#nuevo` o `#pagos=<encodeURIComponent(JSON)>`.
+
+**Ventanita del widget**: el widget y los avisos abren `QuickActivity`, que carga esta misma página con fondo transparente
+(`POP`, `body.pop`): solo pinta `#pop` (`renderPop()`) y la hoja de siempre, confirma lo guardado (`popDone()`) y se cierra.
+El oscurecido lo pone Android (`PopTheme`). **La app puede seguir viva detrás con datos viejos en memoria**: por eso las
+dos llaman a `syncData()` al volver, antes de guardar nada. No lo quites: se perdería lo apuntado desde la otra.
 
 ## 5. Modelo de datos y migraciones
 

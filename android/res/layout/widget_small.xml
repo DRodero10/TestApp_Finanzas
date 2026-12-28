@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El widget encogido: solo el botón y, si hay pagos por apuntar, cuántos. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:layout_width="62dp"
+        android:layout_height="62dp"
+        android:layout_gravity="center">
+
+        <ImageView
+            android:id="@+id/w_add"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:layout_gravity="center"
+            android:background="@drawable/w_add"
+            android:contentDescription="@string/add"
+            android:elevation="2dp"
+            android:padding="14dp"
+            android:src="@drawable/ic_plus" />
+
+        <TextView
+            android:id="@+id/w_pending"
+            android:layout_width="wrap_content"
+            android:layout_height="22dp"
+            android:layout_gravity="top|end"
+            android:background="@drawable/w_badge"
+            android:elevation="3dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="22dp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
+            android:textColor="@color/text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>

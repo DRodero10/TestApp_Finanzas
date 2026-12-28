@@ -1,36 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@android:id/background"
+<!-- Una barra baja y centrada: el resto del hueco es transparente, para que moleste lo menos posible. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/w_card"
-    android:orientation="horizontal"
-    android:padding="6dp">
+    android:clipToPadding="false"
+    android:padding="4dp">
 
-    <TextView
+    <LinearLayout
         android:id="@+id/w_add"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/w_add"
-        android:gravity="center"
-        android:maxLines="1"
-        android:text="@string/add"
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:background="@drawable/w_card"
+        android:contentDescription="@string/add"
+        android:elevation="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="8dp">
 
-    <TextView
-        android:id="@+id/w_pending"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginStart="6dp"
-        android:layout_weight="1"
-        android:background="@drawable/w_pending"
-        android:gravity="center"
-        android:maxLines="2"
-        android:textColor="@color/accent"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-</LinearLayout>
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/w_logo" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/ask"
+            android:textColor="@color/text2"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/w_pending"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/w_pending"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="@color/accent"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <ImageView
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/w_add"
+            android:importantForAccessibility="no"
+            android:padding="9dp"
+            android:src="@drawable/ic_plus" />
+    </LinearLayout>
+</FrameLayout>

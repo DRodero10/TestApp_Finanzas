@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los bloques del icono de la app -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="512" android:viewportHeight="512">
+    <path android:fillColor="#3446D8" android:pathData="M40,0h260a40,40 0 0 1 40,40v260a40,40 0 0 1 -40,40h-260a40,40 0 0 1 -40,-40v-260a40,40 0 0 1 40,-40z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="29" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M259.7,125.7A72,72 0 1 0 259.7,214.3M118,151H226M118,189H218" />
+    <path android:fillColor="#FFC64A" android:pathData="M388,0h96a28,28 0 0 1 28,28v140a28,28 0 0 1 -28,28h-96a28,28 0 0 1 -28,-28v-140a28,28 0 0 1 28,-28z" />
+    <path android:fillColor="#FF9ACB" android:pathData="M388,216h96a28,28 0 0 1 28,28v68a28,28 0 0 1 -28,28h-96a28,28 0 0 1 -28,-28v-68a28,28 0 0 1 28,-28z" />
+    <path android:fillColor="#FF9B73" android:pathData="M28,360h140a28,28 0 0 1 28,28v96a28,28 0 0 1 -28,28h-140a28,28 0 0 1 -28,-28v-96a28,28 0 0 1 28,-28z" />
+    <path android:fillColor="#5FD08F" android:pathData="M244,360h240a28,28 0 0 1 28,28v96a28,28 0 0 1 -28,28h-240a28,28 0 0 1 -28,-28v-96a28,28 0 0 1 28,-28z" />
+</vector>

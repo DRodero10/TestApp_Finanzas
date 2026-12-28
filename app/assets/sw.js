@@ -1,8 +1,8 @@
 'use strict';
 // Lets the iPhone version open without connection. Network first, so a new version arrives as soon as there is
 // connection; the cached copy is used when offline. The data is not here: it lives in the phone's localStorage.
-const CACHE = 'finanzas-v16';
-const FILES = ['./', './index.html', './style.css?v=3.4', './app.js?v=3.4', './logos.js?v=3.4', './rapido.js?v=3.4', './manifest.webmanifest', './icon-bloques-180.png', './icon-bloques-192.png', './icon-bloques-512.png', './icon-bloques-maskable-512.png'];
+const CACHE = 'finanzas-v17';
+const FILES = ['./', './index.html', './style.css?v=3.5', './app.js?v=3.5', './logos.js?v=3.5', './rapido.js?v=3.5', './manifest.webmanifest', './icon-bloques-180.png', './icon-bloques-192.png', './icon-bloques-512.png', './icon-bloques-maskable-512.png'];
 
 self.addEventListener('install', e => {
   // cache: 'reload' skips the browser cache (GitHub Pages: max-age=600), so no file of an older version is stored.
