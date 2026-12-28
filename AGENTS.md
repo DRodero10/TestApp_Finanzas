@@ -29,6 +29,7 @@ app/assets/            ← LA APP (es lo único que se publica)
   index.html           Esqueleto, CSP y barra de pestañas
   app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
   logos.js             Logos de servicios conocidos (Simple Icons, CC0) y logoFor(nombre)
+  rapido.js            Frases («12,50 mercadona»), adivinar la categoría y leer archivos del banco (sin pantalla)
   style.css            Estilos (tema claro único, un color por pestaña) y adaptación a móvil, tableta y ordenador
   sw.js                Service worker: funcionamiento sin conexión
   manifest.webmanifest Manifiesto PWA
@@ -102,6 +103,7 @@ Forma actual (ver `defaults()` para el detalle):
   savings: { start, startDate, movements: [...] },   // una retirada puede llevar rec (cobro de suscripción)
   recurring: [{ id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual', start, n, created, img? }],
   budgets: { categoryId: céntimos }, settings: { monthMode, payCutoff }, lastExport
+  bank: { seen: [huella], last: { date, ids, seen } | null }
 }
 ```
 
@@ -112,7 +114,7 @@ Forma actual (ver `defaults()` para el detalle):
    descarta.**
 4. Los movimientos antiguos sin un campo nuevo deben seguir comportándose como antes (por ejemplo, `carSrc()` y
    `savSrc()` y `recSrc()` dan un valor por defecto cuando falta `src`). El formato 6 añadió el origen
-   de las suscripciones y el 7, el actual, su foto (`img`).
+   de las suscripciones, el 7 su foto (`img`) y el 8, el actual, lo ya revisado del banco (`bank`).
 
 ## 6. Reglas de negocio y por qué
 
@@ -140,6 +142,14 @@ Forma actual (ver `defaults()` para el detalle):
   al nombre (`logoFor()`, en `logos.js`) o el icono de la categoría. La foto se reduce en el móvil a un JPEG de 128px
   incrustado (`readPhoto()`), va en las copias y `sanitize()` solo acepta ese formato (`isPhoto()`). Los logos van
   dentro de la app: no los pidas a otra web (la CSP lo impide y revelaría qué servicios paga el usuario).
+- **Apuntar rápido**: `saveQuick()` guarda directamente si la frase trae cantidad y se reconoce la categoría; si no,
+  abre el formulario. `guesser()` da prioridad a lo que el usuario ya apuntó y luego a `KEYWORDS`.
+- **Enlaces** (`openLink()`): `#nuevo`, `#banco` y `#apuntar=texto` los usan el acceso directo del icono, los widgets y
+  las automatizaciones. Cualquier web puede abrir uno, así que **solo rellenan el formulario, nunca guardan**, y el
+  texto va tras `#` para que no llegue al servidor.
+- **Importar del banco**: cada movimiento revisado deja una huella en `bank.seen` para no volver a ofrecerlo; los que se
+  dejan sin elegir vuelven a salir. Los que coinciden en cantidad y a 4 días o menos con algo apuntado (o con el próximo
+  cobro fijo) se proponen como «No apuntar». Deshacer quita solo lo que añadió la última importación.
 
 ## 7. Seguridad (mantener siempre)
 
@@ -168,7 +178,7 @@ Forma actual (ver `defaults()` para el detalle):
 **En cada cambio que se publique:**
 1. Sube `APP_VERSION` en `app.js` (se ve al final de Ajustes).
 2. Cambia el nombre de `CACHE` en `sw.js` (`finanzas-vN`) para que el service worker renueve los archivos.
-3. Pon el mismo número que `APP_VERSION` en los `?v=` de `style.css`, `logos.js` y `app.js`, en `index.html` y en `FILES` de `sw.js`.
+3. Pon el mismo número que `APP_VERSION` en los `?v=` de `style.css`, `logos.js`, `rapido.js` y `app.js`, en `index.html` y en `FILES` de `sw.js`.
    GitHub Pages deja los archivos 10 minutos en la caché del navegador y, sin esto, el `index.html` nuevo podría
    cargar o guardar un `app.js` o un `style.css` viejos.
 4. Si cambia la forma de los datos, sigue §5.

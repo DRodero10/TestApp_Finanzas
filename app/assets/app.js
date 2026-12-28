@@ -7,8 +7,8 @@
    ===================================================================== */
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
-const SCHEMA = 7;
-const APP_VERSION = '3.1';
+const SCHEMA = 8;
+const APP_VERSION = '3.2';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -152,6 +152,8 @@ function defaults() {
     // monthMode: 'calendario' (del 1 al último día) o 'nomina' (cada mes empieza el día que cobras la nómina).
     // payCutoff: una nómina cobrada a partir de este día cuenta para el mes siguiente.
     settings: { monthMode: 'calendario', payCutoff: 20 },
+    // seen: huellas de los movimientos del banco ya revisados. last: lo que añadió la última importación, para deshacerla.
+    bank: { seen: [], last: null },
     lastExport: null,
   };
 }
@@ -168,6 +170,7 @@ function migrate(d) {
   if (d.version && d.version < 4 && d.movements.length) d.settings.monthMode = 'nomina';
   // v6: las suscripciones pueden cobrarse de ahorros (`src`). No hay nada que convertir: sin `src` es de la nómina.
   // v7: las suscripciones pueden llevar una foto propia (`img`). Tampoco hay nada que convertir.
+  // v8: se recuerdan los movimientos del banco ya revisados (`bank.seen`); empieza vacío.
   if (!d.version || d.version < 2) {
     // v2: nuevas categorías (Gastos del piso, Coche, Seguros) con tipos. Se toma la lista nueva y se conserva
     // al final cualquier categoría que no esté en ella; los movimientos no cambian.
@@ -186,6 +189,8 @@ function migrate(d) {
 /** Foto de una suscripción: solo un JPEG pequeño incrustado, como los que crea readPhoto(). */
 const PHOTO_MAX = 40000;
 const isPhoto = v => typeof v === 'string' && v.length <= PHOTO_MAX && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
+const SEEN_MAX = 5000;
+const HASH_RE = /^[a-z0-9]{1,16}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_AMOUNT = 1e11; // mil millones de euros, en céntimos
@@ -235,6 +240,12 @@ function cleanFund(f, kinds, srcs) {
   };
 }
 
+function cleanBank(b) {
+  const strings = (list, re) => (Array.isArray(list) ? list : []).filter(x => typeof x === 'string' && re.test(x)).slice(-SEEN_MAX);
+  const last = b && b.last, ids = strings(last && last.ids, ID_RE), date = cleanDate(last && last.date);
+  return { seen: strings(b && b.seen, HASH_RE), last: ids.length && date ? { date, ids, seen: strings(last.seen, HASH_RE) } : null };
+}
+
 function sanitize(d, base) {
   const cats = {
     gasto: cleanCategories(d.categories && d.categories.gasto, base.categories.gasto),
@@ -270,6 +281,7 @@ function sanitize(d, base) {
     savings: cleanFund(d.savings, Object.keys(SAV_KINDS), Object.keys(SOURCES.deposito)),
     recurring,
     budgets,
+    bank: cleanBank(d.bank),
     settings: {
       monthMode: d.settings && d.settings.monthMode === 'nomina' ? 'nomina' : 'calendario',
       payCutoff: Number.isInteger(cut) && cut >= 1 && cut <= 31 ? cut : defaults().settings.payCutoff,
@@ -386,6 +398,7 @@ function payStarts() {
 function periodStart(mk) {
   return (S.settings.monthMode === 'nomina' && payStarts()[mk]) || mk + '-01';
 }
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
 function dayBefore(d) {
   const x = new Date(d + 'T12:00:00');
   x.setDate(x.getDate() - 1);
@@ -726,6 +739,39 @@ function pendingCard(mk, left) {
   </section>`;
 }
 
+const validCat = type => (category, sub) => {
+  const c = catList(type).find(x => x.id === category), subs = c ? subList(type, category) : [];
+  return !!c && (!subs.length || subs.some(s => s.id === sub));
+};
+/** Adivina la categoría de un texto por lo ya apuntado o por comercios conocidos (ver makeGuess en rapido.js). */
+const guesser = type => makeGuess(S.movements, type, validCat(type));
+
+/** Gastos que más se repiten en los últimos tres meses (sin contar suscripciones): uno de cada, para copiarlo. */
+function frequent() {
+  const from = daysAgo(92), groups = new Map();
+  for (const m of S.movements) {
+    if (m.type !== 'gasto' || m.rec || m.date < from || !validCat('gasto')(m.category, m.sub)) continue;
+    const key = [m.category, m.sub || '', plain(m.note)].join('|'), g = groups.get(key) || { m, n: 0 };
+    g.n++;
+    if (m.date >= g.m.date) g.m = m;
+    groups.set(key, g);
+  }
+  return [...groups.values()].filter(g => g.n > 1).sort((a, b) => b.n - a.n || b.m.date.localeCompare(a.m.date)).slice(0, 6).map(g => g.m);
+}
+
+/** Tarjeta para apuntar escribiendo una frase, repetir un gasto habitual o traer los movimientos del banco. */
+function quickCard() {
+  const last = ui.quickId && S.movements.find(m => m.id === ui.quickId), often = frequent();
+  return `<section class="card quick"><h2>Apuntar rápido <button class="link" data-act="bank">Importar del banco</button></h2>
+    <div class="q-in"><input id="q" enterkeyhint="done" autocomplete="off" maxlength="120" placeholder="12,50 mercadona" aria-label="Cantidad y en qué">
+      <button data-act="quick">Apuntar</button></div>
+    ${last ? `<p class="q-last"><span>${eur(last.amount)} en ${esc(catInfo('gasto', last.category).name)}${last.date === today() ? '' : ' · ' + shortDate(last.date)}</span>
+      <button class="link" data-act="edit" data-id="${esc(last.id)}">Cambiar</button></p>` : ''}
+    ${often.length ? `<div class="chips">${often.map(m => `<button class="chip" data-act="again" data-id="${esc(m.id)}">${ico(icon(m.category), catInfo('gasto', m.category).color, 'xs')}<span>${
+      esc(m.note || (m.sub ? subName('gasto', m.category, m.sub) : catInfo('gasto', m.category).name))}</span></button>`).join('')}</div>` : ''}
+  </section>`;
+}
+
 function viewMonth() {
   const mk = ui.month, exp = expenses(mk), inc = incomes(mk), sav = toSavings(mk);
   const tE = sum(exp), tI = sum(inc), tS = sum(sav), left = tI - tE - tS;
@@ -766,6 +812,7 @@ function viewMonth() {
     <div class="main"><div class="lbl">Te queda</div>${heroAmount(left)}<p class="sub">${phrase}</p></div>
   </header>
   ${flows(tI, tE)}
+  ${quickCard()}
   ${needsInstall() ? `<div class="note install"><b>Instálala en tu iPhone</b> para que no se borren los datos:
     <ol><li>Pulsa el botón Compartir de Safari</li><li>Elige «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
   ${isAndroidWeb ? `<div class="note install"><b>Instálala en tu móvil</b> para usarla como una app:
@@ -990,6 +1037,12 @@ function viewSettings() {
       <p class="hint">…cuenta para el mes siguiente. Ejemplo: cobrada el ${S.settings.payCutoff} de octubre, es la de noviembre.</p>`
     : '<p class="hint">Cada mes va del día 1 al último, como en el banco.</p>'}
   </div></section>
+  <section class="group"><h2>Movimientos del banco</h2><div class="card">
+    <p class="kind-help">Descarga los movimientos en la web o la app de tu banco (Excel o CSV) y ábrelos aquí. Se leen en este dispositivo y no se envían a ningún sitio.</p>
+    <div class="actions"><button data-act="bank">${icon('import')}Importar movimientos</button></div>
+    ${S.bank.last ? `<button class="danger" data-act="bankundo">Deshacer la última importación del banco</button>
+      <p class="hint">Quita solo lo que se añadió el ${esc(shortDate(S.bank.last.date))}.</p>` : ''}
+  </div></section>
   <section class="group"><h2>Copia de seguridad</h2><div class="card">
     <p class="kind-help">Guarda un archivo con todos tus datos (en Drive, descargas…). Te sirve si cambias de móvil o reinstalas la app.</p>
     <div class="actions"><button data-act="export">${icon('export')}Exportar copia</button><button data-act="import">${icon('import')}Importar copia</button></div>
@@ -1106,8 +1159,192 @@ function openMovForm(id) {
   const month = ui.tab === 'mes' ? ui.month : curMonth();
   ui.form = m
     ? { kind: 'mov', id: m.id, created: m.created, type: m.type, amount: amountText(m.amount), category: m.category, sub: m.sub || null, date: m.date, note: m.note || '' }
-    : { kind: 'mov', type: 'gasto', amount: '', category: null, sub: null, date: month === curMonth() ? today() : periodRange(month).from, note: '' };
+    : { kind: 'mov', type: 'gasto', amount: '', category: null, sub: null, date: month === curMonth() ? today() : periodRange(month).from, note: '', auto: true };
   renderSheet(!m);
+}
+
+/** Formulario de un gasto nuevo con datos ya puestos; se guarda al pulsar Añadir. */
+function openDraft({ amount = '', note = '', category = null, sub = null, date = today() }) {
+  ui.form = { kind: 'mov', type: 'gasto', amount, category, sub: sub || null, date, note, auto: !category };
+  if (!category) autoCategory();
+  renderSheet(!amount);
+}
+/** Mientras no se elija una categoría a mano, la pone según la nota. Devuelve si ha cambiado. */
+function autoCategory() {
+  const f = ui.form, g = guesser(f.type)(f.note), before = f.category;
+  f.category = g ? g.category : null;
+  f.sub = (g && g.sub) || null;
+  return before !== f.category;
+}
+
+/** Apunta la frase de la tarjeta. Si falta la cantidad o no se sabe la categoría, abre el formulario con lo que haya. */
+function saveQuick() {
+  const text = $('#q').value;
+  if (!text.trim()) return $('#q').focus();
+  const q = parseQuick(text), amount = parseAmount(q.amount), date = daysAgo(q.daysAgo), g = guesser('gasto')(q.note);
+  $('#q').blur();
+  if (S.car.start != null && /\b(gasolina|gasoil|diesel|repostar)\b/.test(plain(q.note))) {
+    openFundForm('car', null, 'gasolina');
+    Object.assign(ui.form, { amount: q.amount, date, note: plain(q.note) === 'gasolina' ? '' : q.note });
+    return renderSheet();
+  }
+  if (!(amount > 0 && amount <= MAX_AMOUNT) || !g) return openDraft({ amount: q.amount, note: q.note, date });
+  const m = Object.assign({ id: uid(), type: 'gasto', category: g.category, amount, date, note: q.note, created: Date.now() }, g.sub ? { sub: g.sub } : {});
+  S.movements.push(m);
+  ui.quickId = m.id;
+  persist();
+  renderSaved();
+  toast('Apuntado en ' + catInfo('gasto', m.category).name + (periodOf(date) === ui.month ? '' : ' (' + monthLabel(periodOf(date)) + ')'));
+}
+
+/**
+ * Enlaces con los que otros (el acceso directo del icono, un widget, una automatización) abren la app para apuntar:
+ * #nuevo, #banco y #apuntar=texto. Va tras la almohadilla para que no llegue al servidor. Un enlace puede venir de
+ * cualquier sitio: solo rellena el formulario, nunca guarda.
+ */
+function openLink() {
+  const link = location.hash.match(/^#(nuevo|banco|apuntar=(.*))$/s);
+  if (!link) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (splash) splash.remove();
+  if (link[1] === 'banco') openBank();
+  else if (link[1] === 'nuevo') openDraft({});
+  else {
+    let text = '';
+    try { text = decodeURIComponent(link[2]); } catch (e) { text = link[2]; }
+    const q = parseQuick(cleanText(text, 300));
+    openDraft({ amount: q.amount, note: q.note, date: daysAgo(q.daysAgo) });
+  }
+  return true;
+}
+
+/* ---------- Importar del banco ---------- */
+
+function openBank() { ui.form = { kind: 'bank', rows: null }; renderSheet(); }
+
+function pickBank() {
+  const inp = document.createElement('input'), form = ui.form;
+  inp.type = 'file'; // sin filtro de tipo, como en importBackup()
+  inp.className = 'hidden';
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0];
+    inp.remove();
+    if (!file) return;
+    if (file.size > 10e6) return toast('Ese archivo es demasiado grande');
+    readBankFile(file).then(rows => {
+      if (ui.form !== form) return;
+      if (!rows.length) return toast('No encuentro movimientos en ese archivo');
+      form.rows = bankRows(rows.slice(0, 3000));
+      form.old = Math.min(rows.length, 3000) - form.rows.length;
+      renderSheet();
+    }, e => toast(e.message === 'xls' ? 'Es un Excel antiguo (.xls): ábrelo y guárdalo como .xlsx o CSV'
+      : e.message === 'pdf' ? 'Es un PDF: descárgalo en Excel o CSV' : 'No se pudo leer ese archivo'));
+  };
+  document.body.appendChild(inp);
+  inp.click();
+}
+
+const dayNumber = d => Date.parse(d + 'T00:00:00Z') / 864e5;
+/** Prepara lo leído del banco: quita lo ya revisado, detecta lo ya apuntado a mano y propone categoría. */
+function bankRows(rows) {
+  const seen = new Set(S.bank.seen), times = {}, guess = { gasto: guesser('gasto'), ingreso: guesser('ingreso') };
+  const list = rows.map(r => {
+    // Dos cafés iguales el mismo día son dos movimientos: se numeran.
+    const base = `${r.date}|${r.amount}|${plain(r.text)}`, n = times[base] = (times[base] || 0) + 1;
+    return Object.assign({ hash: bankHash(base + '|' + n), note: cleanConcept(r.text), v: '', dup: false }, r);
+  }).filter(r => !seen.has(r.hash) && r.date <= today());
+  // Todo lo que ya entra o sale de la cuenta corriente, para emparejar uno a uno por cantidad y fecha cercana.
+  const pool = S.movements.map(m => ({ date: m.date, amount: m.type === 'ingreso' ? m.amount : -m.amount }))
+    .concat(S.savings.movements.map(m => ({ date: m.date, amount: m.kind === 'retirada' && !m.rec ? m.amount : -m.amount })))
+    .concat(S.recurring.map(r => ({ date: recDate(r, r.n), amount: -r.amount }))) // el próximo cobro, que se apuntará solo
+    .concat(S.car.movements.filter(m => m.src !== 'ahorros').map(m => ({ date: m.date, amount: m.kind === 'blablacar' ? m.amount : -m.amount })));
+  const byAmount = new Map();
+  for (const p of pool) byAmount.set(p.amount, (byAmount.get(p.amount) || []).concat(p));
+  for (let gap = 0; gap <= 4; gap++) for (const r of list) {
+    const hit = !r.dup && (byAmount.get(r.amount) || []).find(p => !p.used && Math.abs(dayNumber(p.date) - dayNumber(r.date)) === gap);
+    if (hit) { hit.used = r.dup = true; r.v = '-'; }
+  }
+  for (const r of list) {
+    const type = r.amount < 0 ? 'gasto' : 'ingreso', g = !r.dup && guess[type](r.note);
+    if (g) r.v = [type, g.category, g.sub || ''].join('|');
+  }
+  return list.sort((a, b) => b.date.localeCompare(a.date));
+}
+const bankKey = r => plain(r.note).replace(/\b\d+\b/g, '').trim() + (r.amount < 0 ? '-' : '+');
+
+/** Destinos posibles de un movimiento del banco, como opciones de un <select>. */
+function bankOptions(r) {
+  const type = r.amount < 0 ? 'gasto' : 'ingreso', opt = (v, l) => `<option value="${esc(v)}"${v === r.v ? ' selected' : ''}>${esc(l)}</option>`;
+  const cats = catList(type).map(c => {
+    const subs = subList(type, c.id);
+    return subs.length ? `<optgroup label="${esc(c.name)}">${subs.map(s => opt(`${type}|${c.id}|${s.id}`, `${c.name} · ${s.name}`)).join('')}</optgroup>` : opt(`${type}|${c.id}|`, c.name);
+  }).join('');
+  const extra = type === 'gasto'
+    ? (S.savings.start != null ? opt('sav|deposito|', 'Pasado a ahorros') : '') + (S.car.start != null ? opt('car|gasolina|', 'Gasolina (hucha del coche)') + opt('car|aportacion|', 'Aportación a la hucha del coche') : '')
+    : (S.car.start != null ? opt('car|blablacar|', 'BlaBlaCar (hucha del coche)') : '');
+  return opt('', 'Elige…') + opt('-', 'No apuntar') + cats + extra;
+}
+const bankReady = () => ui.form.rows.filter(r => r.v && r.v !== '-').length;
+const bankLabel = () => { const n = bankReady(); return n ? `Apuntar ${n} ${n > 1 ? 'movimientos' : 'movimiento'}` : 'Guardar'; };
+
+function renderBank() {
+  const f = ui.form;
+  if (!f.rows) return showSheet('bank', 'Importar del banco', `<ol class="steps"><li>Entra en la web o la app de tu banco y descarga los movimientos de tu cuenta en <b>Excel</b> o <b>CSV</b>.</li>
+      <li>Elige aquí ese archivo.</li><li>Revisa las categorías y pulsa Apuntar.</li></ol>
+    <p class="note">El archivo se lee en este dispositivo y no se envía a ningún sitio. Puedes importar cuando quieras: lo que ya revisaste no vuelve a salir.</p>`,
+  '<button class="primary" data-act="bankfile">Elegir archivo</button>');
+  if (!f.rows.length) return showSheet('bank', 'Importar del banco', empty('No hay nada nuevo.', 'list', 'Ya habías revisado todos los movimientos de ese archivo.'), '<button class="primary" data-act="close">Cerrar</button>');
+  const part = (title, help, test) => {
+    const rows = f.rows.map((r, i) => [r, i]).filter(([r]) => test(r));
+    return rows.length ? `<h4>${title} (${rows.length})</h4>${help ? `<p class="kind-help">${help}</p>` : ''}<div class="list">${rows.map(([r, i]) => `
+      <label class="bank-row"><span class="rt"><span class="rn">${esc(r.note)}</span><span class="rs">${shortDate(r.date)}</span></span>
+        <span class="ra ${r.amount > 0 ? 'pos' : ''}">${eurSigned(r.amount)}</span><select data-bank="${i}"${r.v ? '' : ' class="todo"'}>${bankOptions(r)}</select></label>`).join('')}</div>` : '';
+  };
+  showSheet('bank', 'Revisa los movimientos', part('Elige la categoría', 'Al elegir una, se pone también en los demás del mismo sitio. Lo que dejes sin elegir no se apunta y volverá a salir la próxima vez.', r => !r.v)
+    + part('Categoría propuesta', '', r => r.v && !r.dup) + part('Parece que ya están apuntados', 'Coinciden en cantidad y fecha con algo que ya tienes o con un gasto fijo que está al caer. Si no es el mismo, elige su categoría.', r => r.dup)
+    + (f.old ? `<p class="hint">${f.old} ${f.old > 1 ? 'movimientos ya revisados no se muestran' : 'movimiento ya revisado no se muestra'}.</p>` : ''),
+  `<button class="primary" data-act="banksave">${bankLabel()}</button>`);
+}
+
+function chooseBank(el) {
+  const rows = ui.form.rows, r = rows[el.dataset.bank], key = bankKey(r);
+  r.v = el.value;
+  for (const [i, o] of rows.entries()) if (o !== r && !o.v && r.v && bankKey(o) === key) o.v = r.v;
+  document.querySelectorAll('[data-bank]').forEach(s => { s.value = rows[s.dataset.bank].v; s.classList.toggle('todo', !s.value); });
+  $('[data-act="banksave"]').textContent = bankLabel();
+}
+
+function saveBank() {
+  const rows = ui.form.rows.filter(r => r.v), n = bankReady(), now = Date.now();
+  if (!rows.length) return toast('Elige la categoría de alguno');
+  const ids = [];
+  rows.forEach((r, i) => {
+    S.bank.seen.push(r.hash);
+    if (r.v === '-') return;
+    const [to, kind, sub] = r.v.split('|'), m = { id: uid() + '-' + i.toString(36), amount: Math.abs(r.amount), date: r.date, note: r.note, created: now + i };
+    ids.push(m.id);
+    if (to === 'sav') S.savings.movements.push(Object.assign(m, { kind, src: 'nomina' }));
+    else if (to === 'car') S.car.movements.push(Object.assign(m, { kind }, kind === 'aportacion' ? { src: 'nomina' } : {}));
+    else S.movements.push(Object.assign(m, { type: to, category: kind }, sub ? { sub } : {}));
+  });
+  S.bank.seen = S.bank.seen.slice(-SEEN_MAX);
+  if (n) S.bank.last = { date: today(), ids, seen: rows.map(r => r.hash) };
+  persist();
+  closeSheet();
+  render();
+  toast(n ? `${n} ${n > 1 ? 'movimientos apuntados' : 'movimiento apuntado'}` : 'Guardado');
+}
+
+/** Quita solo lo que añadió la última importación del banco; lo apuntado después se conserva. */
+function undoBank() {
+  const last = S.bank.last;
+  if (!last || !confirm(`Se quitarán los movimientos que importaste del banco el ${shortDate(last.date)}. ¿Continuar?`)) return;
+  const ids = new Set(last.ids), seen = new Set(last.seen), keep = m => !ids.has(m.id);
+  for (const box of [S, S.savings, S.car]) box.movements = box.movements.filter(keep);
+  S.bank = { seen: S.bank.seen.filter(h => !seen.has(h)), last: null };
+  persist();
+  render();
+  toast('Importación del banco deshecha');
 }
 
 function openRecForm(id) {
@@ -1221,6 +1458,7 @@ function selectorOf(el) {
 
 function renderSheet(focus) {
   const f = ui.form;
+  if (f.kind === 'bank') return renderBank();
   let body;
   if (f.kind === 'mov') {
     const types = [['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['ahorro', 'A ahorros']];
@@ -1329,6 +1567,7 @@ function saveForm() {
     if (f.id) S.movements = S.movements.filter(m => m.id !== f.id);
     upsert(S.savings.movements, Object.assign(base, { kind: 'deposito', src: 'nomina' }));
   } else if (f.kind === 'mov') {
+    if (!f.category) autoCategory();
     if (!f.category) return toast('Elige una categoría');
     const subs = subList(f.type, f.category);
     if (subs.length && !subs.some(s => s.id === f.sub)) return toast('Elige de qué es el gasto (' + subs.map(s => s.name).slice(0, 3).join(', ') + '…)');
@@ -1500,8 +1739,8 @@ const ACTIONS = {
   editcar: el => openFundForm('car', el.dataset.id),
   addsav: el => openFundForm('sav', null, el.dataset.kind),
   editsav: el => openFundForm('sav', el.dataset.id),
-  ftype: el => { readForm(); ui.form.type = el.dataset.v; ui.form.category = null; renderSheet(); },
-  fcat: el => { readForm(); if (ui.form.category !== el.dataset.id) ui.form.sub = null; ui.form.category = el.dataset.id; renderSheet(); },
+  ftype: el => { readForm(); ui.form.type = el.dataset.v; ui.form.category = null; ui.form.auto = true; renderSheet(); },
+  fcat: el => { readForm(); ui.form.auto = false; if (ui.form.category !== el.dataset.id) ui.form.sub = null; ui.form.category = el.dataset.id; renderSheet(); },
   fsub: el => { readForm(); ui.form.sub = el.dataset.id; renderSheet(); },
   fkind: el => { readForm(); ui.form.fk = el.dataset.v; if (SOURCES[ui.form.fk] && !SOURCES[ui.form.fk][ui.form.src]) ui.form.src = 'nomina'; renderSheet(); },
   fsrc: el => { readForm(); ui.form.src = el.dataset.v; renderSheet(); },
@@ -1561,6 +1800,12 @@ const ACTIONS = {
   ffreq: el => { readForm(); ui.form.freq = el.dataset.v; renderSheet(); },
   fphoto: pickPhoto,
   fnophoto: () => { readForm(); delete ui.form.img; renderSheet(); },
+  quick: saveQuick,
+  again: el => { const m = S.movements.find(x => x.id === el.dataset.id); if (m) openDraft({ note: m.note, category: m.category, sub: m.sub }); },
+  bank: openBank,
+  bankfile: pickBank,
+  banksave: saveBank,
+  bankundo: undoBank,
   gorecs: () => { ui.tab = 'ajustes'; render('tab'); const c = $('#recs'); if (c) c.scrollIntoView(); },
 };
 
@@ -1578,14 +1823,20 @@ document.addEventListener('click', e => {
   if (el && ACTIONS[el.dataset.act]) ACTIONS[el.dataset.act](el, e);
 });
 
-// Al escribir el nombre de una suscripción, su logo aparece al momento.
+// Al escribir el nombre de una suscripción aparece su logo; al escribir la nota de un gasto, se marca su categoría.
 document.addEventListener('input', e => {
-  if (e.target.id !== 'f-note' || !ui.form || ui.form.kind !== 'rec') return;
+  if (e.target.id !== 'f-note' || !ui.form) return;
   ui.form.note = e.target.value;
+  if (ui.form.kind === 'mov' && ui.form.auto && ui.form.type !== 'ahorro') {
+    // Sin repintar, que cerraría el teclado: solo se marca la categoría.
+    if (autoCategory()) document.querySelectorAll('#panel [data-act="fcat"]').forEach(b => b.classList.toggle('on', b.dataset.id === ui.form.category));
+  }
+  if (ui.form.kind !== 'rec') return;
   $('#f-mark').innerHTML = formMark();
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.dataset.bank) return chooseBank(el);
   if (el.dataset.budget) {
     const id = el.dataset.budget;
     if (el.value.trim() === '') delete S.budgets[id];
@@ -1640,6 +1891,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') return tipTarget ? hideTip() : ui.form && closeSheet();
   if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
   e.preventDefault();
+  if (e.target.id === 'q') return saveQuick();
   if (!ui.form) return e.target.blur(); // Ajustes y primer uso: «hecho» cierra el teclado (y guarda el campo)
   if (ui.form.kind === 'reset') return resetAll();
   saveForm();
@@ -1753,3 +2005,5 @@ if (splash && !reducedMotion() && getComputedStyle(splash).display !== 'none') {
   };
   splash.addEventListener('animationstart', onLeave);
 } else render('tab');
+openLink();
+addEventListener('hashchange', () => { if (!ui.form || ui.form.kind !== 'bank') openLink(); });

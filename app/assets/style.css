@@ -153,6 +153,25 @@ body[data-tab="mes"] #view, body[data-tab="anio"] #view { padding-bottom: calc(1
 .ring .fill { stroke-linecap: round; }
 .ring text { fill: var(--text); font-weight: 700; text-anchor: middle; }
 
+/* ---------- Apuntar rápido e importar del banco ---------- */
+.q-in { display: flex; gap: 8px; }
+.q-in input { flex: 1; min-width: 0; height: 48px; background: var(--bg); border: 2px solid transparent; border-radius: var(--r-ctl); padding: 0 14px; outline: none; }
+.q-in input:focus { border-color: var(--accent); }
+.q-in button { flex: none; height: 48px; padding: 0 16px; border-radius: var(--r-ctl); background: var(--accent); color: #fff; font-weight: 700; }
+.q-last { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 13.5px; color: var(--text-2); }
+.quick .chips { margin: 12px 0 0; }
+.quick .chip { min-width: 0; max-width: 100%; }
+.quick .chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.steps { margin: 0 0 14px; padding-left: 22px; }
+.steps li { margin-bottom: 8px; }
+.panel h4 { margin: 16px 0 6px; font-size: 15px; }
+.panel h4:first-child { margin-top: 0; }
+.bank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 10px 0; }
+.bank-row + .bank-row { border-top: 1px solid var(--line); }
+.bank-row select { grid-column: 1 / -1; width: 100%; height: 44px; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
+  border: 2px solid transparent; border-radius: var(--r-ctl); padding: 0 10px; }
+.bank-row select.todo { border-color: var(--accent); }
+
 /* ---------- Listas de movimientos ---------- */
 .day h3 { display: flex; justify-content: space-between; gap: 8px; margin: 16px 6px 8px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
 .day .net { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
