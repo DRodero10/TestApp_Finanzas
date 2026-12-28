@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Finanzas rápido</string>
+    <string name="app_name">Finanzas</string>
     <string name="widget_name">Añadir gasto</string>
     <string name="widget_help">Apunta un gasto y mira los pagos pendientes de apuntar.</string>
     <string name="listener_name">Avisos de pago</string>

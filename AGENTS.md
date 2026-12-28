@@ -9,23 +9,30 @@ App de finanzas personales para el móvil: se apuntan ingresos y gastos, y la ap
 cada mes, compara meses del año y lleva el saldo de dos cuentas aparte (una "hucha" para el coche y una cuenta de
 ahorros). Toda la interfaz está en español.
 
-Se usa como **web app instalable (PWA)** publicada en GitHub Pages, tanto en iPhone como en Android. Cada persona
-que la instala tiene sus propios datos, solo en su dispositivo.
+Hay dos formas de usarla, con la misma web (`app/assets`):
+
+- **PWA**: web app instalable publicada en GitHub Pages, en iPhone y en Android. Datos en `localStorage`.
+- **APK «Finanzas»** (`android/`, paquete `io.finanzas.rapido`): la web dentro de un WebView
+  (`file:///android_asset/index.html`), más el widget y los avisos de pago. Datos en `files/data.json` (con
+  `data.json.bak`), sin permiso de Internet. **No se actualiza sola.**
+
+Cada persona tiene sus propios datos, solo en su dispositivo. Los de la PWA y los de la APK son **independientes**:
+se pasan con Exportar copia / Importar copia.
 
 ## 2. Principios de diseño (no negociables)
 
 | Principio | Por qué |
 |---|---|
-| **Sin servidor ni base de datos.** Los datos viven solo en el dispositivo (`localStorage`, clave `finanzas`). | Privacidad total y coste cero. Nadie puede leer los datos de nadie desde el repositorio ni desde la web. No añadas backend, analíticas ni servicios externos. |
+| **Sin servidor ni base de datos.** Los datos viven solo en el dispositivo (PWA: `localStorage`, clave `finanzas`; APK: `files/data.json`). | Privacidad total y coste cero. Nadie puede leer los datos de nadie desde el repositorio ni desde la web. No añadas backend, analíticas ni servicios externos. |
 | **Sin dependencias ni paso de compilación.** HTML, CSS y JavaScript puros en `app/assets`. | Lo que hay en el repo es exactamente lo que se publica. Nada que actualizar, nada que pueda romperse ni colar código de terceros. |
-| **Nunca perder datos al actualizar.** Toda versión nueva debe leer los datos de cualquier versión anterior. | Los usuarios actualizan sin hacer nada (la PWA se actualiza sola). Ver §5. |
+| **Nunca perder datos al actualizar.** Toda versión nueva debe leer los datos de cualquier versión anterior. | Los usuarios actualizan sin hacer nada (la PWA) o instalando la APK encima. Ver §5 y §9. |
 | **Todo lo que entra se valida y todo lo que se pinta se escapa.** | Una copia de seguridad importada podría estar manipulada. Ver §7. |
 | **Cantidades en céntimos (enteros).** | Evita errores de redondeo al sumar decimales. Solo se convierte a euros al mostrar. |
 
 ## 3. Estructura del repositorio
 
 ```
-app/assets/            ← LA APP (es lo único que se publica)
+app/assets/            ← LA APP (se publica en Pages y va dentro de la APK)
   index.html           Esqueleto, CSP y barra de pestañas
   app.js               Toda la lógica: datos, migraciones, validación, cálculos, vistas y eventos
   logos.js             Logos de servicios conocidos (Simple Icons, CC0) y logoFor(nombre)
@@ -35,7 +42,7 @@ app/assets/            ← LA APP (es lo único que se publica)
   manifest.webmanifest Manifiesto PWA
   icon-*.png           Iconos (cambian de nombre cuando cambia el dibujo, para que Android los renueve)
   splash/              Imágenes de carga de iPhone (apple-touch-startup-image)
-android/              App de Android que acompaña a la PWA: widget y avisos de pago (no se publica en Pages)
+android/              APK «Finanzas»: la web en un WebView, widget y avisos de pago (no se publica en Pages)
 .github/workflows/pages.yml   Publica app/assets en GitHub Pages en cada push a main
 app/AndroidManifest.xml, app/src, app/res, build.sh   Envoltorio Android antiguo (ver §10)
 ```
@@ -91,6 +98,26 @@ Si cambias el nombre de la animación, cámbialo en los dos sitios.
 (`.cols` y `.aside`). Desde 1100px, tres columnas: `#side` (nombre, cuentas y próximos cobros, con `#tabs` y `#fab`
 colocados encima), centro y `.aside`. No dupliques la navegación ni repitas ids. En el DOM, `.aside` va donde le toca
 en el móvil; en pantallas anchas la rejilla lo lleva a la derecha.
+
+### Contrato con la APK (`window.Android`)
+
+La APK define `window.Android`; en la PWA no existe. Las funciones nuevas se llaman siempre con `native(nombre, …)`,
+que no falla si la función no está (PWA o APK antigua). No rompas estos nombres: hay APK instaladas que no se
+actualizan solas.
+
+| Función | Qué hace |
+|---|---|
+| `load()` / `save(json)` | Lee y guarda los datos (`save` devuelve si ha podido). |
+| `exportBackup(json, nombre)` / `importBackup()` | Copia de seguridad; responden con `window.onExportDone(ok)` y `window.onImportData(texto)`. |
+| `toast()`, `exit()` | Aviso nativo y salir de la app. |
+| `pendingPayments()` | Texto JSON `[[ms, céntimos, "comercio", cuenta], …]` con los pagos detectados sin apuntar. `cuenta`: `normal`, `coche` o `ahorros` (ausente u otro valor: `normal`). |
+| `paymentsDone("ms,ms,…")` | Marca esos pagos como resueltos: apuntados, «No apuntar», ya revisados o no válidos. |
+| `openAlerts()` | Abre la pantalla nativa «Widget y avisos de pago» (Ajustes solo la muestra si existe). |
+| `setBars("#rrggbb")` | Color de las barras del sistema: el `--bg` de la pestaña, en cada `render()`. |
+
+La parte nativa llama a `window.onPaymentsChanged()` al volver a primer plano o al llegar un pago (actualiza la tarjeta
+«Tienes N pagos por apuntar» de Mes, que abre como mucho 60, los más antiguos primero), a `window.handleBack()` con el
+botón atrás y cambia `location.hash` a `#nuevo` o `#pagos=<encodeURIComponent(JSON)>`.
 
 ## 5. Modelo de datos y migraciones
 
@@ -148,22 +175,35 @@ Forma actual (ver `defaults()` para el detalle):
 - **Enlaces** (`openLink()`): `#nuevo`, `#banco`, `#apuntar=texto` y `#pagos=[[ms, céntimos, comercio], …]` los usan el acceso directo del icono, los widgets y
   las automatizaciones. Cualquier web puede abrir uno, así que **solo rellenan el formulario, nunca guardan**, y el
   texto va tras `#` para que no llegue al servidor.
-- **App de Android** (`android/`, paquete `io.finanzas.rapido`): widget y avisos de pago. **No guarda gastos**: los datos
-  viven solo en la PWA y la app le pasa los pagos con `#pagos=`, que abre la hoja de revisión del banco. No tiene permiso
-  de Internet y no debe tenerlo. `PaymentListener` solo usa el texto de las apps elegidas; de las demás guarda solo el
-  nombre del paquete. `Payment` interpreta el aviso (pruebas: `android/test.sh`). La hora identifica cada pago, así que
-  reenviarlo no lo duplica. El enlace puede quedar en el historial del navegador: no metas en él nada más. Se compila con
-  `android/build.sh`; sube `versionCode` y firma siempre con la misma clave (`finanzas-rapido.keystore` y `signing.env`,
-  que nunca se suben).
+- **App de Android** (`android/`, paquete `io.finanzas.rapido`): la web, el widget y los avisos de pago (contrato en §4).
+  No tiene permiso de Internet y no debe tenerlo. `PaymentListener` solo usa el texto de las apps elegidas; de las demás
+  guarda solo el nombre del paquete. `Payment` interpreta el aviso (pruebas: `android/test.sh`). La hora identifica cada
+  pago, así que reenviarlo no lo duplica. Un pago sigue pendiente hasta `paymentsDone`; lo que se deja sin elegir vuelve
+  a salir. Se compila con `android/build.sh`; sube `versionCode` y firma siempre con la misma clave
+  (`finanzas-rapido.keystore` y `signing.env`, que nunca se suben).
+- **Apuntar rápido (habituales)**: `frequent()` no ofrece notas con «ahorro» o «ahorros»: son traspasos, no gastos.
+- **Varios bancos**: cada movimiento leído del banco o detectado es de una cuenta: `normal`, `coche` o `ahorros` (las
+  dos últimas solo si existen la hucha o los ahorros; si no, `normal`). Al importar se pregunta «¿De qué cuenta son?» y
+  los pagos la traen en su 4.º campo. No se guarda en los datos: solo decide la huella (incluye la cuenta solo si no es
+  normal, para que valgan las antiguas), con qué se compara y qué destinos se ofrecen.
+  - *Duplicados* (`accountPool()`): contra lo que mueve esa cuenta. Coche: `car.movements` con el signo de su tipo.
+    Ahorros: `savMovs()` y el próximo cobro de las suscripciones pagadas con ahorros. Normal: gastos, ingresos, traspasos
+    y el próximo cobro del resto, sin los cobros pagados con ahorros ni lo metido en ahorros desde otro sitio. Así un traspaso que aparece en los archivos de las dos cuentas no se apunta dos veces.
+  - *Coche*: una salida ofrece Gasolina (propuesta, salvo que se reconozca una categoría que no sea coche ni transporte)
+    y las categorías de gasto; una entrada, BlaBlaCar (propuesto si el texto lo dice) o Aportación.
+  - *Ahorros*: una entrada es «Meter» de la nómina o de otro sitio (propuesto para intereses); una salida, «Sacar»
+    (propuesta) o aportación a la hucha. Sin categorías de gasto: pagar con ahorros es una retirada.
+  - *Normal*: además de lo de siempre, una entrada puede ser «Sacado de ahorros».
 - **Importar del banco**: cada movimiento revisado deja una huella en `bank.seen` para no volver a ofrecerlo; los que se
   dejan sin elegir vuelven a salir. Los que coinciden en cantidad y a 4 días o menos con algo apuntado (o con el próximo
-  cobro fijo) se proponen como «No apuntar». Deshacer quita solo lo que añadió la última importación.
+  cobro fijo) se proponen como «No apuntar». Deshacer quita solo lo que añadió la última importación (los pagos de la APK
+  ya resueltos no vuelven).
 
 ## 7. Seguridad (mantener siempre)
 
 - **CSP** en `index.html`: solo se ejecutan los scripts propios, no se permiten conexiones a otros servidores ni
   manejadores en línea. Si añades algo que la CSP bloquea, cambia tu código; no relajes la política. (`file:`
-  aparece porque el envoltorio Android cargaba la app desde el APK.)
+  aparece porque la APK carga la app desde sus propios archivos.)
 - **Validación**: `sanitize()` reconstruye los datos campo a campo con expresiones regulares para ids y fechas,
   límites para cantidades y listas de valores permitidos. Se ejecuta al cargar y al importar.
 - **Escape**: todo valor que venga de los datos pasa por `esc()` al insertarse en HTML, **también dentro de
@@ -173,7 +213,9 @@ Forma actual (ver `defaults()` para el detalle):
 
 ## 8. Copias de seguridad
 
-- **Exportar**: en iPhone abre la hoja de compartir (Guardar en Archivos); en Android y ordenador descarga el
+- **Entre PWA y APK**: no comparten datos; se exporta en una y se importa en la otra. En la APK, sin movimientos, Mes
+  lo explica y ofrece Importar copia.
+- **Exportar**: en la APK el usuario elige dónde guardar; en iPhone abre la hoja de compartir (Guardar en Archivos); en Android y ordenador descarga el
   archivo directamente, porque la hoja de compartir de Android no deja guardar el archivo con facilidad.
 - **Importar**: el selector no filtra por tipo, porque algunos Android marcan los `.json` sin tipo y no dejan
   elegirlos. El contenido se valida, se avisa si se descartó algo y se guarda la versión anterior en
@@ -190,6 +232,8 @@ Forma actual (ver `defaults()` para el detalle):
    GitHub Pages deja los archivos 10 minutos en la caché del navegador y, sin esto, el `index.html` nuevo podría
    cargar o guardar un `app.js` o un `style.css` viejos.
 4. Si cambia la forma de los datos, sigue §5.
+5. La APK no se actualiza sola: sube `versionCode` en `android/AndroidManifest.xml`, pon `versionName` igual a
+   `APP_VERSION`, recompila con `android/build.sh` e instala encima (misma clave).
 
 **Service worker**: estrategia de red primero con `cache: 'no-cache'`. Con conexión siempre llega la última
 versión; sin conexión se usa la copia guardada.
@@ -206,10 +250,10 @@ como máximo y cuerpo que explique qué cambia y por qué. Usa la identidad de g
 publiques nada sin el permiso explícito del propietario, cada vez**, diciendo antes qué se sube. Normalmente el
 agente hace el commit y el propietario sube los cambios desde GitHub Desktop.
 
-## 10. Envoltorio Android (en desuso)
+## 10. Envoltorio Android antiguo (en desuso)
 
 `build.sh`, `app/AndroidManifest.xml`, `app/src` y `app/res` generaban un APK que cargaba `app/assets` en un
-WebView, sin Gradle. **Ya no se usa ni se distribuye**: la app se usa como PWA también en Android. No lo compiles
+WebView, sin Gradle. **Ya no se usa ni se distribuye**: lo sustituye la APK de `android/`. No lo compiles
 salvo que se pida expresamente. Si alguna vez se recupera: la clave de firma y su contraseña (`signing.env`) no
 están en el repositorio, y cada APK nuevo necesita subir `versionCode`.
 

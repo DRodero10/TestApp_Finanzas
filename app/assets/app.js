@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 8;
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -310,12 +310,19 @@ const store = {
 
 function parseJson(s) { try { return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 
+/** Llama a una función de la app de Android si existe (en la PWA y en APK antiguas no está). */
+function native(name, ...args) {
+  try { if (window.Android && window.Android[name]) return window.Android[name](...args); } catch (e) { /* sin ella */ }
+}
+
 let S = migrate(parseJson(store.load()));
 
 function persist() {
   periodCache = null;
-  if (!store.save(JSON.stringify(S))) toast('No se pudo guardar. Inténtalo de nuevo.');
+  const ok = store.save(JSON.stringify(S));
+  if (!ok) toast('No se pudo guardar. Inténtalo de nuevo.');
   renderSide(); // algunos cambios (saldo inicial, presupuestos) no repintan la vista
+  return ok;
 }
 
 /* =====================================================================
@@ -746,11 +753,14 @@ const validCat = type => (category, sub) => {
 /** Adivina la categoría de un texto por lo ya apuntado o por comercios conocidos (ver makeGuess en rapido.js). */
 const guesser = type => makeGuess(S.movements, type, validCat(type));
 
-/** Gastos que más se repiten en los últimos tres meses (sin contar suscripciones): uno de cada, para copiarlo. */
+/**
+ * Gastos que más se repiten en los últimos tres meses (sin contar suscripciones ni notas de ahorro, que son traspasos):
+ * uno de cada, para copiarlo.
+ */
 function frequent() {
   const from = daysAgo(92), groups = new Map();
   for (const m of S.movements) {
-    if (m.type !== 'gasto' || m.rec || m.date < from || !validCat('gasto')(m.category, m.sub)) continue;
+    if (m.type !== 'gasto' || m.rec || m.date < from || !validCat('gasto')(m.category, m.sub) || /\bahorros?\b/.test(plain(m.note))) continue;
     const key = [m.category, m.sub || '', plain(m.note)].join('|'), g = groups.get(key) || { m, n: 0 };
     g.n++;
     if (m.date >= g.m.date) g.m = m;
@@ -770,6 +780,20 @@ function quickCard() {
     ${often.length ? `<div class="chips">${often.map(m => `<button class="chip" data-act="again" data-id="${esc(m.id)}">${ico(icon(m.category), catInfo('gasto', m.category).color, 'xs')}<span>${
       esc(m.note || (m.sub ? subName('gasto', m.category, m.sub) : catInfo('gasto', m.category).name))}</span></button>`).join('')}</div>` : ''}
   </section>`;
+}
+
+/** Tarjeta de los pagos que la app de Android ha detectado y faltan por apuntar. */
+function paysCard() {
+  const n = ui.pays = pendingPays().length;
+  return n ? `<section class="card pays"><h2>Tienes ${n} ${n > 1 ? 'pagos' : 'pago'} por apuntar</h2><button class="primary" data-act="pays">Revisar</button></section>` : '';
+}
+
+/** Primer uso de la APK: sus datos son aparte de los del navegador, así que se explica cómo traerlos. */
+function importNote() {
+  if (!window.Android || S.movements.length || S.car.movements.length || S.savings.movements.length) return '';
+  return `<div class="note install"><b>¿Ya usabas Finanzas en el navegador?</b>
+    <ol><li>Allí, entra en Ajustes y pulsa «Exportar copia»</li><li>Aquí, pulsa «Importar copia» y elige ese archivo</li></ol>
+    <button class="primary" data-act="import">Importar copia</button></div>`;
 }
 
 function viewMonth() {
@@ -812,7 +836,9 @@ function viewMonth() {
     <div class="main"><div class="lbl">Te queda</div>${heroAmount(left)}<p class="sub">${phrase}</p></div>
   </header>
   ${flows(tI, tE)}
+  ${paysCard()}
   ${quickCard()}
+  ${importNote()}
   ${needsInstall() ? `<div class="note install"><b>Instálala en tu iPhone</b> para que no se borren los datos:
     <ol><li>Pulsa el botón Compartir de Safari</li><li>Elige «Añadir a pantalla de inicio»</li><li>Abre Finanzas desde el icono nuevo</li></ol></div>` : ''}
   ${isAndroidWeb ? `<div class="note install"><b>Instálala en tu móvil</b> para usarla como una app:
@@ -1037,6 +1063,10 @@ function viewSettings() {
       <p class="hint">…cuenta para el mes siguiente. Ejemplo: cobrada el ${S.settings.payCutoff} de octubre, es la de noviembre.</p>`
     : '<p class="hint">Cada mes va del día 1 al último, como en el banco.</p>'}
   </div></section>
+  ${window.Android && window.Android.openAlerts ? `<section class="group"><h2>Widget y avisos de pago</h2><div class="card">
+    <p class="kind-help">Pon el widget en la pantalla de inicio y elige de qué apps detectar los pagos para apuntarlos.</p>
+    <button class="primary" data-act="alerts">Configurar</button>
+  </div></section>` : ''}
   <section class="group"><h2>Movimientos del banco</h2><div class="card">
     <p class="kind-help">Descarga los movimientos en la web o la app de tu banco (Excel o CSV) y ábrelos aquí. Se leen en este dispositivo y no se envían a ningún sitio.</p>
     <div class="actions"><button data-act="bank">${icon('import')}Importar movimientos</button></div>
@@ -1095,6 +1125,7 @@ function render(enter) {
   document.body.dataset.tab = ui.tab;
   $('meta[name="theme-color"]').content = TAB_COLORS[ui.tab];
   view.innerHTML = views[ui.tab]();
+  native('setBars', getComputedStyle(document.body).getPropertyValue('--bg').trim());
   renderSide();
   const tabs = [...document.querySelectorAll('#tabs button')];
   tabs.forEach(b => {
@@ -1209,7 +1240,11 @@ function openLink() {
   if (splash) splash.remove();
   if (link[1] === 'banco') openBank();
   else if (link[1] === 'nuevo') openDraft({});
-  else if (link[3] !== undefined) openPayments(link[3]);
+  else if (link[3] !== undefined) {
+    let list = null;
+    try { list = parseJson(decodeURIComponent(link[3])); } catch (e) { /* enlace mal formado */ }
+    openPayments(list);
+  }
   else {
     let text = '';
     try { text = decodeURIComponent(link[2]); } catch (e) { text = link[2]; }
@@ -1221,27 +1256,60 @@ function openLink() {
 
 /* ---------- Importar del banco ---------- */
 
+/** Cuentas de las que puede venir un movimiento. La del coche y la de ahorros solo están si se han creado. */
+const ACCOUNTS = { normal: 'Normal', coche: 'Coche', ahorros: 'Ahorros' };
+const accounts = () => ['normal', S.car.start != null && 'coche', S.savings.start != null && 'ahorros'].filter(Boolean);
+
+/** Pagos detectados por la app de Android que faltan por apuntar, los más antiguos primero. */
+function pendingPays() {
+  const list = parseJson(native('pendingPayments'));
+  return (Array.isArray(list) ? list : []).filter(p => Array.isArray(p) && Number.isInteger(Number(p[0]))).sort((a, b) => a[0] - b[0]);
+}
+/** Dice a la app de Android qué pagos (por su hora) ya están resueltos. */
+function paymentsDone(times) {
+  if (!times.length) return;
+  native('paymentsDone', times.join(','));
+  window.onPaymentsChanged();
+}
+
+/** La app de Android avisa al volver a ella o al llegar un pago: se actualiza la tarjeta sin perder lo escrito. */
+window.onPaymentsChanged = () => {
+  if (ui.form || ui.tab !== 'mes' || pendingPays().length === ui.pays) return;
+  const q = $('#q'), focused = q && document.activeElement === q, y = scrollY;
+  const text = q && q.value, from = q && q.selectionStart, to = q && q.selectionEnd;
+  render();
+  const now = $('#q');
+  if (q && now) {
+    now.value = text;
+    if (focused) { now.focus({ preventScroll: true }); now.setSelectionRange(from, to); }
+  }
+  scrollTo(0, y);
+};
+
 /**
- * Abre la hoja de revisión con los pagos de un enlace #pagos=[[hora en ms, céntimos, comercio], …]. La hora identifica el
- * pago: si se vuelve a enviar uno ya revisado, no se ofrece otra vez.
+ * Abre la hoja de revisión con pagos [[hora en ms, céntimos, comercio, cuenta?], …], de un enlace #pagos= o de la app de
+ * Android. La hora identifica el pago: si se vuelve a enviar uno ya revisado, no se ofrece otra vez.
  */
-function openPayments(raw) {
-  let list = null;
-  try { list = parseJson(decodeURIComponent(raw)); } catch (e) { /* enlace mal formado */ }
-  const rows = (Array.isArray(list) ? list : []).slice(0, 100).map(p => {
+function openPayments(list) {
+  const sent = (Array.isArray(list) ? list : []).slice(0, 100);
+  const rows = sent.map(p => {
     const t = Array.isArray(p) ? Number(p[0]) : NaN, cents = cleanAmount(p && p[1]);
     if (!cents || !(t > 1e12 && t <= Date.now() + 6e4)) return null;
-    return { date: ymd(new Date(t)), amount: -cents, text: cleanText(p[2], 80).trim() || 'Pago con tarjeta', key: 'pago|' + t };
+    const acc = accounts().includes(p[3]) ? p[3] : 'normal';
+    return { date: ymd(new Date(t)), amount: -cents, text: cleanText(p[2], 80).trim() || 'Pago con tarjeta', key: 'pago|' + t, acc };
   }).filter(Boolean);
+  const all = bankRows(rows), offered = new Set(all.map(r => r.key));
+  // Lo que no se va a ofrecer (ya revisado o no válido) deja de estar pendiente.
+  paymentsDone(sent.map(p => (Array.isArray(p) ? Number(p[0]) : NaN)).filter(t => Number.isInteger(t) && !offered.has('pago|' + t)));
   if (!rows.length) return toast('Ese enlace no trae ningún pago');
   // Si ya se estaban revisando otros pagos, estos se suman a ellos.
-  const open = ui.form && ui.form.pays ? ui.form.rows : [], all = bankRows(rows);
+  const open = ui.form && ui.form.pays ? ui.form.rows : [];
   const fresh = all.filter(r => !open.some(o => o.hash === r.hash));
   ui.form = { kind: 'bank', pays: true, rows: open.concat(fresh), old: rows.length - all.length };
   renderSheet();
 }
 
-function openBank() { ui.form = { kind: 'bank', rows: null }; renderSheet(); }
+function openBank() { ui.form = { kind: 'bank', rows: null, acc: 'normal' }; renderSheet(); }
 
 function pickBank() {
   const inp = document.createElement('input'), form = ui.form;
@@ -1255,7 +1323,7 @@ function pickBank() {
     readBankFile(file).then(rows => {
       if (ui.form !== form) return;
       if (!rows.length) return toast('No encuentro movimientos en ese archivo');
-      form.rows = bankRows(rows.slice(0, 3000));
+      form.rows = bankRows(rows.slice(0, 3000).map(r => Object.assign(r, { acc: form.acc })));
       form.old = Math.min(rows.length, 3000) - form.rows.length;
       renderSheet();
     }, e => toast(e.message === 'xls' ? 'Es un Excel antiguo (.xls): ábrelo y guárdalo como .xlsx o CSV'
@@ -1266,63 +1334,103 @@ function pickBank() {
 }
 
 const dayNumber = d => Date.parse(d + 'T00:00:00Z') / 864e5;
-/** Prepara lo leído del banco: quita lo ya revisado, detecta lo ya apuntado a mano y propone categoría. */
+/**
+ * Lo que ya entra (+) o sale (−) de cada cuenta, para emparejarlo con el banco. Un traspaso está en las dos cuentas, así
+ * que verlo en los dos archivos no lo apunta dos veces.
+ */
+function accountPool(acc) {
+  // El próximo cobro de las suscripciones, que se apuntará solo.
+  const next = fromSavings => S.recurring.filter(r => (recSrc(r) === 'ahorros') === fromSavings).map(r => ({ date: recDate(r, r.n), amount: -r.amount }));
+  const signed = (list, kinds) => list.map(m => ({ date: m.date, amount: kinds[m.kind].sign * m.amount }));
+  if (acc === 'coche') return signed(S.car.movements, CAR_KINDS);
+  if (acc === 'ahorros') return signed(savMovs(), SAV_KINDS).concat(next(true));
+  // De los ahorros, sin los cobros de suscripciones ni lo que entra de otro sitio: no pasan por la cuenta normal.
+  const transfers = S.savings.movements.filter(m => !m.rec && !(m.kind === 'deposito' && savSrc(m) === 'fuera'));
+  return S.movements.map(m => ({ date: m.date, amount: m.type === 'ingreso' ? m.amount : -m.amount }))
+    .concat(signed(transfers, SAV_KINDS).map(p => ({ date: p.date, amount: -p.amount })))
+    .concat(next(false))
+    .concat(S.car.movements.filter(m => m.src !== 'ahorros').map(m => ({ date: m.date, amount: m.kind === 'blablacar' ? m.amount : -m.amount })));
+}
+
+/** Destino propuesto para un movimiento según su cuenta; '' si no está claro. */
+function bankGuess(r, guess) {
+  const out = r.amount < 0, text = plain(r.text);
+  if (r.acc === 'ahorros') return out ? 'sav|retirada|' : /\b(interes|intereses|remunera)/.test(text) ? 'sav|deposito|fuera' : '';
+  if (r.acc === 'coche') {
+    if (!out) return /\bbla ?bla/.test(text) ? 'car|blablacar|' : '';
+    const g = guess.gasto(r.note);
+    return g && !['coche', 'transporte'].includes(g.category) ? '' : 'car|gasolina|';
+  }
+  const type = out ? 'gasto' : 'ingreso', g = guess[type](r.note);
+  return g ? [type, g.category, g.sub || ''].join('|') : '';
+}
+
+/** Prepara lo leído del banco: quita lo ya revisado, detecta lo ya apuntado a mano y propone destino. */
 function bankRows(rows) {
   const seen = new Set(S.bank.seen), times = {}, guess = { gasto: guesser('gasto'), ingreso: guesser('ingreso') };
   const list = rows.map(r => {
-    // Dos cafés iguales el mismo día son dos movimientos: se numeran.
-    const base = r.key || `${r.date}|${r.amount}|${plain(r.text)}`, n = times[base] = (times[base] || 0) + 1;
-    return Object.assign({ hash: bankHash(base + '|' + n), note: cleanConcept(r.text), v: '', dup: false }, r);
+    const acc = r.acc || 'normal';
+    // Dos cafés iguales el mismo día son dos movimientos: se numeran. La cuenta solo entra en la huella si no es la
+    // normal, para que sigan valiendo las ya guardadas.
+    const base = (acc === 'normal' ? '' : acc + '|') + (r.key || `${r.date}|${r.amount}|${plain(r.text)}`), n = times[base] = (times[base] || 0) + 1;
+    return Object.assign({ hash: bankHash(base + '|' + n), note: cleanConcept(r.text), v: '', dup: false }, r, { acc });
   }).filter(r => !seen.has(r.hash) && r.date <= today());
-  // Todo lo que ya entra o sale de la cuenta corriente, para emparejar uno a uno por cantidad y fecha cercana.
-  const pool = S.movements.map(m => ({ date: m.date, amount: m.type === 'ingreso' ? m.amount : -m.amount }))
-    .concat(S.savings.movements.map(m => ({ date: m.date, amount: m.kind === 'retirada' && !m.rec ? m.amount : -m.amount })))
-    .concat(S.recurring.map(r => ({ date: recDate(r, r.n), amount: -r.amount }))) // el próximo cobro, que se apuntará solo
-    .concat(S.car.movements.filter(m => m.src !== 'ahorros').map(m => ({ date: m.date, amount: m.kind === 'blablacar' ? m.amount : -m.amount })));
+  // Se empareja uno a uno por cuenta, cantidad y fecha cercana.
   const byAmount = new Map();
-  for (const p of pool) byAmount.set(p.amount, (byAmount.get(p.amount) || []).concat(p));
+  for (const acc of new Set(list.map(r => r.acc))) for (const p of accountPool(acc)) {
+    const key = acc + p.amount;
+    byAmount.set(key, (byAmount.get(key) || []).concat(p));
+  }
   // Los pagos del móvil traen su fecha exacta; con más margen, el café de ayer taparía el de hoy.
   for (let gap = 0; gap <= (rows[0] && rows[0].key ? 0 : 4); gap++) for (const r of list) {
-    const hit = !r.dup && (byAmount.get(r.amount) || []).find(p => !p.used && Math.abs(dayNumber(p.date) - dayNumber(r.date)) === gap);
+    const hit = !r.dup && (byAmount.get(r.acc + r.amount) || []).find(p => !p.used && Math.abs(dayNumber(p.date) - dayNumber(r.date)) === gap);
     if (hit) { hit.used = r.dup = true; r.v = '-'; }
   }
-  for (const r of list) {
-    const type = r.amount < 0 ? 'gasto' : 'ingreso', g = !r.dup && guess[type](r.note);
-    if (g) r.v = [type, g.category, g.sub || ''].join('|');
-  }
+  for (const r of list) if (!r.dup) r.v = bankGuess(r, guess);
   return list.sort((a, b) => b.date.localeCompare(a.date));
 }
 const bankKey = r => plain(r.note).replace(/\b\d+\b/g, '').trim() + (r.amount < 0 ? '-' : '+');
 
-/** Destinos posibles de un movimiento del banco, como opciones de un <select>. */
+/** Destinos posibles de un movimiento del banco según su cuenta, como opciones de un <select>. */
 function bankOptions(r) {
-  const type = r.amount < 0 ? 'gasto' : 'ingreso', opt = (v, l) => `<option value="${esc(v)}"${v === r.v ? ' selected' : ''}>${esc(l)}</option>`;
-  const cats = catList(type).map(c => {
+  const out = r.amount < 0, type = out ? 'gasto' : 'ingreso', opt = (v, l) => `<option value="${esc(v)}"${v === r.v ? ' selected' : ''}>${esc(l)}</option>`;
+  const cats = () => catList(type).map(c => {
     const subs = subList(type, c.id);
     return subs.length ? `<optgroup label="${esc(c.name)}">${subs.map(s => opt(`${type}|${c.id}|${s.id}`, `${c.name} · ${s.name}`)).join('')}</optgroup>` : opt(`${type}|${c.id}|`, c.name);
   }).join('');
-  const extra = type === 'gasto'
-    ? (S.savings.start != null ? opt('sav|deposito|', 'Pasado a ahorros') : '') + (S.car.start != null ? opt('car|gasolina|', 'Gasolina (hucha del coche)') + opt('car|aportacion|', 'Aportación a la hucha del coche') : '')
-    : (S.car.start != null ? opt('car|blablacar|', 'BlaBlaCar (hucha del coche)') : '');
-  return opt('', 'Elige…') + opt('-', 'No apuntar') + cats + extra;
+  const sav = S.savings.start != null, car = S.car.start != null;
+  let list;
+  if (r.acc === 'coche') list = out ? opt('car|gasolina|', 'Gasolina (hucha del coche)') + cats()
+    : opt('car|blablacar|', 'BlaBlaCar') + opt('car|aportacion|nomina', 'Aportación de la nómina') + (sav ? opt('car|aportacion|ahorros', 'Aportación de ahorros') : '');
+  else if (r.acc === 'ahorros') list = out ? opt('sav|retirada|', 'Sacar de ahorros') + (car ? opt('car|aportacion|ahorros', 'Aportación a la hucha del coche') : '')
+    : opt('sav|deposito|nomina', 'Meter: de la nómina') + opt('sav|deposito|fuera', 'Meter: de otro sitio');
+  else list = cats() + (out
+    ? (sav ? opt('sav|deposito|', 'Pasado a ahorros') : '') + (car ? opt('car|gasolina|', 'Gasolina (hucha del coche)') + opt('car|aportacion|', 'Aportación a la hucha del coche') : '')
+    : (car ? opt('car|blablacar|', 'BlaBlaCar (hucha del coche)') : '') + (sav ? opt('sav|retirada|', 'Sacado de ahorros') : ''));
+  return opt('', 'Elige…') + opt('-', 'No apuntar') + list;
 }
 const bankReady = () => ui.form.rows.filter(r => r.v && r.v !== '-').length;
 const bankLabel = () => { const n = bankReady(); return n ? `Apuntar ${n} ${n > 1 ? 'movimientos' : 'movimiento'}` : 'Guardar'; };
 
 function renderBank() {
-  const f = ui.form;
-  if (!f.rows) return showSheet('bank', 'Importar del banco', `<ol class="steps"><li>Entra en la web o la app de tu banco y descarga los movimientos de tu cuenta en <b>Excel</b> o <b>CSV</b>.</li>
+  const f = ui.form, several = accounts().length > 1;
+  if (!f.rows) return showSheet('bank', 'Importar del banco', `${several ? `<h4>¿De qué cuenta son?</h4><div class="seg">${accounts().map(a =>
+      `<button data-act="bankacc" data-v="${a}" class="${f.acc === a ? 'on' : ''}" aria-pressed="${f.acc === a}">${ACCOUNTS[a]}</button>`).join('')}</div>` : ''}<ol class="steps"><li>Entra en la web o la app de tu banco y descarga los movimientos de tu cuenta en <b>Excel</b> o <b>CSV</b>.</li>
       <li>Elige aquí ese archivo.</li><li>Revisa las categorías y pulsa Apuntar.</li></ol>
     <p class="note">El archivo se lee en este dispositivo y no se envía a ningún sitio. Puedes importar cuando quieras: lo que ya revisaste no vuelve a salir.</p>`,
   '<button class="primary" data-act="bankfile">Elegir archivo</button>');
   if (!f.rows.length) return showSheet('bank', f.pays ? 'Pagos del móvil' : 'Importar del banco', empty('No hay nada nuevo.', 'list', f.pays ? 'Ya habías revisado esos pagos.' : 'Ya habías revisado todos los movimientos de ese archivo.'), '<button class="primary" data-act="close">Cerrar</button>');
+  const mixed = f.pays && new Set(f.rows.map(r => r.acc)).size > 1;
   const part = (title, help, test) => {
     const rows = f.rows.map((r, i) => [r, i]).filter(([r]) => test(r));
     return rows.length ? `<h4>${title} (${rows.length})</h4>${help ? `<p class="kind-help">${help}</p>` : ''}<div class="list">${rows.map(([r, i]) => `
-      <label class="bank-row"><span class="rt"><span class="rn">${esc(r.note)}</span><span class="rs">${shortDate(r.date)}</span></span>
+      <label class="bank-row"><span class="rt"><span class="rn">${esc(r.note)}</span><span class="rs">${shortDate(r.date)}${mixed ? ' · ' + ACCOUNTS[r.acc] : ''}</span></span>
         <span class="ra ${r.amount > 0 ? 'pos' : ''}">${eurSigned(r.amount)}</span><select data-bank="${i}"${r.v ? '' : ' class="todo"'}>${bankOptions(r)}</select></label>`).join('')}</div>` : '';
   };
-  showSheet('bank', f.pays ? 'Pagos por apuntar' : 'Revisa los movimientos', part('Elige la categoría', 'Al elegir una, se pone también en los demás del mismo sitio. ' + (f.pays ? 'Lo que dejes sin elegir no se apunta.' : 'Lo que dejes sin elegir no se apunta y volverá a salir la próxima vez.'), r => !r.v)
+  // En la PWA los pagos solo vuelven si se reenvían; la APK los guarda hasta que se resuelven.
+  const again = f.pays && !(window.Android && window.Android.paymentsDone) ? 'Lo que dejes sin elegir no se apunta.' : 'Lo que dejes sin elegir no se apunta y volverá a salir la próxima vez.';
+  showSheet('bank', f.pays ? 'Pagos por apuntar' : 'Revisa los movimientos', (several && !f.pays ? `<p class="kind-help">Cuenta: <b>${ACCOUNTS[f.acc]}</b></p>` : '')
+    + part('Elige la categoría', 'Al elegir una, se pone también en los demás del mismo sitio. ' + again, r => !r.v)
     + part('Categoría propuesta', '', r => r.v && !r.dup) + part('Parece que ya están apuntados', 'Coinciden en cantidad y fecha con algo que ya tienes o con un gasto fijo que está al caer. Si no es el mismo, elige su categoría.', r => r.dup)
     + (f.old ? `<p class="hint">${f.old} ${f.old > 1 ? 'movimientos ya revisados no se muestran' : 'movimiento ya revisado no se muestra'}.</p>` : ''),
   `<button class="primary" data-act="banksave">${bankLabel()}</button>`);
@@ -1331,7 +1439,7 @@ function renderBank() {
 function chooseBank(el) {
   const rows = ui.form.rows, r = rows[el.dataset.bank], key = bankKey(r);
   r.v = el.value;
-  for (const [i, o] of rows.entries()) if (o !== r && !o.v && r.v && bankKey(o) === key) o.v = r.v;
+  for (const [i, o] of rows.entries()) if (o !== r && !o.v && r.v && o.acc === r.acc && bankKey(o) === key) o.v = r.v;
   document.querySelectorAll('[data-bank]').forEach(s => { s.value = rows[s.dataset.bank].v; s.classList.toggle('todo', !s.value); });
   $('[data-act="banksave"]').textContent = bankLabel();
 }
@@ -1343,16 +1451,19 @@ function saveBank() {
   rows.forEach((r, i) => {
     S.bank.seen.push(r.hash);
     if (r.v === '-') return;
-    const [to, kind, sub] = r.v.split('|'), m = { id: uid() + '-' + i.toString(36), amount: Math.abs(r.amount), date: r.date, note: r.note, created: now + i };
+    // El tercer campo es el subtipo de una categoría o, en las cuentas aparte, de dónde sale el dinero.
+    const [to, kind, extra] = r.v.split('|'), m = { id: uid() + '-' + i.toString(36), amount: Math.abs(r.amount), date: r.date, note: r.note, created: now + i };
     ids.push(m.id);
-    if (to === 'sav') S.savings.movements.push(Object.assign(m, { kind, src: 'nomina' }));
-    else if (to === 'car') S.car.movements.push(Object.assign(m, { kind }, kind === 'aportacion' ? { src: 'nomina' } : {}));
-    else S.movements.push(Object.assign(m, { type: to, category: kind }, sub ? { sub } : {}));
+    if (to === 'sav') S.savings.movements.push(Object.assign(m, { kind }, kind === 'deposito' ? { src: extra || 'nomina' } : {}));
+    else if (to === 'car') S.car.movements.push(Object.assign(m, { kind }, kind === 'aportacion' ? { src: extra || 'nomina' } : {}));
+    else S.movements.push(Object.assign(m, { type: to, category: kind }, extra ? { sub: extra } : {}));
   });
   S.bank.seen = S.bank.seen.slice(-SEEN_MAX);
   if (n) S.bank.last = { date: today(), ids, seen: rows.map(r => r.hash) };
-  persist();
+  const saved = persist(), pays = ui.form.pays;
   closeSheet();
+  // Los pagos con destino (también «No apuntar») dejan de estar pendientes, solo si se han podido guardar.
+  if (pays && saved) paymentsDone(rows.map(r => r.key.slice(5)));
   render();
   toast(n ? `${n} ${n > 1 ? 'movimientos apuntados' : 'movimiento apuntado'}` : 'Guardado');
 }
@@ -1562,6 +1673,7 @@ function closeSheet() {
   const sheet = $('#sheet');
   if (document.activeElement) document.activeElement.blur();
   unlockScroll();
+  window.onPaymentsChanged(); // lo que llegó con la hoja abierta
   clearTimeout(sheetTimer);
   // El foco vuelve a donde estaba (después de repintar, si se ha guardado algo).
   const back = opener;
@@ -1681,7 +1793,8 @@ function exportBackup() {
 
 window.onExportDone = ok => {
   if (ok) { S.lastExport = today(); persist(); render(); }
-  toast(ok ? (isIOS ? 'Copia guardada' : 'Copia guardada en Descargas') : 'No se pudo guardar la copia');
+  // En la APK el usuario elige dónde se guarda.
+  toast(ok ? (window.Android || isIOS ? 'Copia guardada' : 'Copia guardada en Descargas') : 'No se pudo guardar la copia');
 };
 
 function importBackup() {
@@ -1707,7 +1820,7 @@ window.onImportData = text => {
   const n = d.movements.length + (d.car && d.car.movements ? d.car.movements.length : 0)
     + (d.savings && d.savings.movements ? d.savings.movements.length : 0);
   if (!confirm(`Se sustituirán tus datos actuales por los de la copia (${n} movimientos). ¿Continuar?`)) return;
-  if (!window.Android) store.saveUndo(JSON.stringify(S));
+  store.saveUndo(JSON.stringify(S));
   S = migrate(d);
   // Se cuenta antes de apuntar los cobros pendientes, que si no taparían los movimientos descartados.
   const kept = S.movements.length + S.car.movements.length + S.savings.movements.length;
@@ -1825,6 +1938,9 @@ const ACTIONS = {
   quick: saveQuick,
   again: el => { const m = S.movements.find(x => x.id === el.dataset.id); if (m) openDraft({ note: m.note, category: m.category, sub: m.sub }); },
   bank: openBank,
+  bankacc: el => { ui.form.acc = el.dataset.v; renderSheet(); },
+  pays: () => openPayments(pendingPays().slice(0, 60)),
+  alerts: () => native('openAlerts'),
   bankfile: pickBank,
   banksave: saveBank,
   bankundo: undoBank,

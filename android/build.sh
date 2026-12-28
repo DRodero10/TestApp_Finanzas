@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Finanzas-rapido.apk (widget and payment alerts) without Gradle: aapt2 -> javac -> d8 -> zipalign -> apksigner.
+# Builds Finanzas.apk (the web app of ../app/assets, widget and payment alerts) without Gradle: aapt2 -> javac -> d8 -> zipalign -> apksigner.
 # Needs a JDK (17+) and the Android SDK (build-tools 34+, platform android-34).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -23,10 +23,17 @@ KEYTOOL="${JAVA_HOME:+$JAVA_HOME/bin/}keytool"
 command -v "$JAVAC" >/dev/null 2>&1 || { echo "JDK not found. Install JDK 17 and set JAVA_HOME."; exit 1; }
 export JAVA_HOME PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$PATH"
 
+# --- Version: the APK must carry the same version as the web app it packages
+V="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)"
+W="$(sed -n "s/^const APP_VERSION = '\([^']*\)'.*/\1/p" ../app/assets/app.js)"
+if [ "$V" != "$W" ] && [ "${SKIP_VERSION_CHECK:-}" != 1 ]; then
+  echo "versionName ($V) differs from APP_VERSION in app/assets/app.js ($W). Update one (or set SKIP_VERSION_CHECK=1)."; exit 1
+fi
+
 # --- Build
 rm -rf out && mkdir -p out/gen out/classes
 "$BT/aapt2" compile --dir res -o out/res.zip
-"$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest AndroidManifest.xml --java out/gen out/res.zip \
+"$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest AndroidManifest.xml -A ../app/assets --java out/gen out/res.zip \
   --min-sdk-version 26 --target-sdk-version 34
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ:$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find src out/gen -name '*.java')
@@ -45,5 +52,5 @@ if [ ! -f finanzas-rapido.keystore ]; then
 fi
 [ -f signing.env ] || { echo "signing.env not found: restore it from your backup (it holds the keystore password)."; exit 1; }
 set -a; . ./signing.env; set +a
-"$BT/apksigner" sign --ks finanzas-rapido.keystore --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out Finanzas-rapido.apk out/aligned.apk
-echo "Built Finanzas-rapido.apk ($(du -h Finanzas-rapido.apk | cut -f1))"
+"$BT/apksigner" sign --ks finanzas-rapido.keystore --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --out Finanzas.apk out/aligned.apk
+echo "Built Finanzas.apk ($(du -h Finanzas.apk | cut -f1))"

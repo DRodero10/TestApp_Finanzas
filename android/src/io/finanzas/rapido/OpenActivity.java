@@ -1,7 +1,6 @@
 package io.finanzas.rapido;
 
 import android.app.Activity;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -10,10 +9,10 @@ import android.os.Bundle;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Pasarela invisible entre un toque (widget o aviso) y la web app: marca lo que se envía y la abre. */
+/** Pasarela invisible entre un toque (widget o aviso) y la app. Los pagos siguen pendientes hasta revisarlos allí. */
 public class OpenActivity extends Activity {
     private static final String WHAT = "what";
-    static final long NEW = 0, PENDING = -1, ALL = -2; // o la hora que identifica un pago
+    static final long NEW = 0, PENDING = -1; // o la hora que identifica un pago
 
     static Intent intent(Context c, long what) {
         return new Intent(c, OpenActivity.class).setAction("abrir:" + what).putExtra(WHAT, what)
@@ -30,17 +29,11 @@ public class OpenActivity extends Activity {
         long what = getIntent().getLongExtra(WHAT, NEW);
         Store store = new Store(this);
         List<Store.Item> send = new ArrayList<>();
-        if (what != NEW) for (Store.Item it : store.items())
-            if (what == ALL || (what == PENDING ? !it.sent : it.t == what)) send.add(it);
+        if (what != NEW) for (Store.Item it : store.pending())
+            if (what == PENDING || it.t == what) send.add(it);
         // Si hay demasiados para un enlace, van primero los más antiguos; el resto sigue pendiente.
-        if (send.size() > Links.MAX) send = what == ALL ? send.subList(send.size() - Links.MAX, send.size()) : send.subList(0, Links.MAX);
-        Links.open(this, send.isEmpty() ? "#nuevo" : Links.payments(send));
-        if (!send.isEmpty()) {
-            store.markSent(send);
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            for (Store.Item it : send) nm.cancel(Notices.id(it.t));
-            QuickWidget.refresh(this);
-        }
+        if (send.size() > Links.MAX) send = send.subList(0, Links.MAX);
+        Links.open(this, send.isEmpty() ? "#nuevo" : Links.payments(store, send));
         finish();
     }
 }

@@ -1,48 +1,32 @@
 package io.finanzas.rapido;
 
-import android.content.ActivityNotFoundException;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.net.Uri;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 
 import java.util.List;
 import java.util.Locale;
 
-/** Abre la web app. Los datos van tras la almohadilla, así que no se envían al servidor de la página. */
+/** Abre la app con un enlace (#nuevo o #pagos=…), que la página lee y con el que solo rellena el formulario. */
 final class Links {
-    static final String HOME = "https://drodero10.github.io/TestApp_Finanzas/";
     static final int MAX = 60; // pagos por enlace
 
-    static String payments(List<Store.Item> items) {
+    /** [[hora, céntimos, "comercio", "uso"], …]. El uso se mira ahora, por si se ha cambiado después del pago. */
+    static JSONArray json(Store store, List<Store.Item> items) {
         JSONArray all = new JSONArray();
-        for (Store.Item it : items) all.put(new JSONArray().put(it.t).put(it.cents).put(it.place));
-        return "#pagos=" + Uri.encode(all.toString());
+        for (Store.Item it : items) all.put(new JSONArray().put(it.t).put(it.cents).put(it.place).put(store.use(it.pkg)));
+        return all;
+    }
+
+    static String payments(Store store, List<Store.Item> items) {
+        return "#pagos=" + Uri.encode(json(store, items).toString());
     }
 
     static void open(Context c, String hash) {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(HOME + hash)).addCategory(Intent.CATEGORY_BROWSABLE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        // Desde Android 12 un enlace normal va al navegador: se busca la web app instalada y se abre directamente.
-        ResolveInfo app = null;
-        for (ResolveInfo r : c.getPackageManager().queryIntentActivities(i, PackageManager.MATCH_ALL))
-            if (r.activityInfo.packageName.contains("webapk")) app = r;
-        if (app != null) i.setComponent(new ComponentName(app.activityInfo.packageName, app.activityInfo.name));
-        try {
-            c.startActivity(i);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            i.setComponent(null);
-            try {
-                c.startActivity(i);
-            } catch (ActivityNotFoundException none) {
-                Toast.makeText(c, "No hay navegador para abrir Finanzas", Toast.LENGTH_LONG).show();
-            }
-        }
+        c.startActivity(new Intent(c, MainActivity.class).putExtra(MainActivity.EXTRA_HASH, hash)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     static String euros(long cents) {

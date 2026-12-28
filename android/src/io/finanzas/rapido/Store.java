@@ -14,14 +14,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Pagos detectados y apps elegidas. Se guarda solo en el almacenamiento privado de esta app. */
+/**
+ * Pagos detectados, apps elegidas y para qué se usa cada una. Se guarda solo en el almacenamiento privado de la app. Los
+ * cambios se hacen de uno en uno (synchronized en la clase): el lector de avisos y la página van en hilos distintos.
+ */
 final class Store {
     static final class Item {
         long t;          // cuándo se pagó (ms); también lo identifica
         long cents;
         String place;
         String pkg;
-        boolean sent;    // ya se ha pasado a Finanzas
+        boolean sent;    // ya revisado en la app (apuntado o descartado)
     }
 
     private static final int MAX = 200;
@@ -56,6 +59,15 @@ final class Store {
         prefs.edit().putBoolean("app:" + pkg, on).apply();
     }
 
+    /** Para qué se usa la cuenta de esa app: 'normal', 'coche' o 'ahorros'. */
+    String use(String pkg) {
+        return prefs.getString("use:" + pkg, "normal");
+    }
+
+    void setUse(String pkg, String use) {
+        prefs.edit().putString("use:" + pkg, use).apply();
+    }
+
     /** Apps que han avisado alguna vez de una cantidad (solo se guarda su nombre de paquete, nunca el texto). */
     Set<String> seenApps() {
         return new HashSet<>(prefs.getStringSet("seen", Collections.<String>emptySet()));
@@ -66,7 +78,7 @@ final class Store {
         if (seen.add(pkg)) prefs.edit().putStringSet("seen", seen).apply();
     }
 
-    synchronized List<Item> items() {
+    List<Item> items() {
         List<Item> out = new ArrayList<>();
         try {
             JSONArray a = new JSONArray(prefs.getString("items", "[]"));
@@ -102,28 +114,50 @@ final class Store {
     }
 
     /**
-     * Guarda un pago. Devuelve null si ya estaba: el banco y Google Wallet suelen avisar del mismo pago, y algunas apps
-     * repiten o actualizan su aviso.
+     * Guarda un pago. El banco y Google Wallet suelen avisar del mismo, y algunas apps repiten su aviso: entonces no se
+     * duplica, y si el banco llega después de Wallet el pago pasa a ser del banco, que es el que dice de qué cuenta es.
+     * Dos bancos distintos son dos cuentas y dos pagos.
+     *
+     * @return el pago nuevo, o el pendiente que ha cambiado (para rehacer su aviso); null si no hay nada que avisar
      */
-    synchronized Item add(String pkg, Payment p, long time) {
-        List<Item> items = items();
-        for (Item it : items) {
-            if (it.cents != p.cents || Math.abs(it.t - time) > SAME_PAYMENT) continue;
-            if (it.place.isEmpty() && !p.place.isEmpty()) {
-                it.place = p.place;
-                write(items);
+    Item add(String pkg, Payment p, long time) {
+        synchronized (Store.class) {
+            List<Item> items = items();
+            Item same = same(items, pkg, p.cents, time);
+            if (same != null) {
+                boolean changed = false;
+                if (WALLETS.contains(same.pkg) && !WALLETS.contains(pkg)) {
+                    same.pkg = pkg;
+                    changed = true;
+                }
+                if (same.place.isEmpty() && !p.place.isEmpty()) {
+                    same.place = p.place;
+                    changed = true;
+                }
+                if (changed) write(items);
+                return changed && !same.sent ? same : null;
             }
-            return null;
+            Item it = new Item();
+            it.t = time;
+            for (int i = 0; i < items.size(); i++) if (items.get(i).t == it.t) { it.t++; i = -1; }
+            it.cents = p.cents;
+            it.place = p.place;
+            it.pkg = pkg;
+            items.add(it);
+            write(items);
+            return it;
         }
-        Item it = new Item();
-        it.t = time;
-        for (int i = 0; i < items.size(); i++) if (items.get(i).t == it.t) { it.t++; i = -1; }
-        it.cents = p.cents;
-        it.place = p.place;
-        it.pkg = pkg;
-        items.add(it);
-        write(items);
-        return it;
+    }
+
+    /** El pago que ya estaba guardado: antes el de la misma app; si no, el que forme pareja con Wallet. */
+    private static Item same(List<Item> items, String pkg, long cents, long time) {
+        Item pair = null;
+        for (Item it : items) {
+            if (it.cents != cents || Math.abs(it.t - time) > SAME_PAYMENT) continue;
+            if (it.pkg.equals(pkg)) return it;
+            if (pair == null && (WALLETS.contains(pkg) || WALLETS.contains(it.pkg))) pair = it;
+        }
+        return pair;
     }
 
     List<Item> pending() {
@@ -132,17 +166,19 @@ final class Store {
         return out;
     }
 
-    synchronized void markSent(List<Item> which) {
-        Set<Long> ids = new HashSet<>();
-        for (Item it : which) ids.add(it.t);
-        List<Item> items = items();
-        for (Item it : items) if (ids.contains(it.t)) it.sent = true;
-        write(items);
+    void markSent(Set<Long> ids) {
+        synchronized (Store.class) {
+            List<Item> items = items();
+            for (Item it : items) if (ids.contains(it.t)) it.sent = true;
+            write(items);
+        }
     }
 
-    synchronized void remove(long t) {
-        List<Item> keep = new ArrayList<>();
-        for (Item it : items()) if (it.t != t) keep.add(it);
-        write(keep);
+    void remove(long t) {
+        synchronized (Store.class) {
+            List<Item> keep = new ArrayList<>();
+            for (Item it : items()) if (it.t != t) keep.add(it);
+            write(keep);
+        }
     }
 }

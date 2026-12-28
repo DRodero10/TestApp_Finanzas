@@ -99,6 +99,10 @@ body[data-tab="mes"] #view, body[data-tab="anio"] #view { padding-bottom: calc(1
 .card h2, .movs > h2 { font-size: 15px; font-weight: 700; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .movs > h2 { margin: 8px 4px 0; font-size: 17px; }
 .hint { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
+.pays { display: flex; align-items: center; gap: 12px; }
+.pays h2 { flex: 1; min-width: 0; margin: 0; }
+.pays .primary { flex: none; width: auto; padding: 11px 18px; }
+.install .primary { margin-top: 10px; }
 .link { color: var(--accent); font-size: 13px; font-weight: 600; margin-left: auto; padding: 4px 0; }
 .note { background: var(--soft); border-radius: 18px; padding: 12px 14px; font-size: 13.5px; }
 .install { background: var(--card); }
