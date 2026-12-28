@@ -233,7 +233,25 @@ Forma actual (ver `defaults()` para el detalle):
    cargar o guardar un `app.js` o un `style.css` viejos.
 4. Si cambia la forma de los datos, sigue §5.
 5. La APK no se actualiza sola: sube `versionCode` en `android/AndroidManifest.xml`, pon `versionName` igual a
-   `APP_VERSION`, recompila con `android/build.sh` e instala encima (misma clave).
+   `APP_VERSION`, recompila con `android/build.sh` e instala encima (misma clave), por cable: ver abajo.
+
+**Actualizar la APK en el móvil del propietario (Xiaomi)**. Abrir el archivo en el móvil **no funciona**: falla con «No se
+ha podido instalar la aplicación» porque la app declara un lector de notificaciones (sin él se instala; seguramente
+es Play Protect). Por cable sí. El propietario quiere conectar el móvil y que el agente haga el resto:
+1. **Dónde**: hace falta una sesión con acceso al ordenador donde está enchufado el móvil (local, o en la nube con ese
+   ordenador conectado). Si no la hay, dale la APK y los comandos.
+2. **Clave**: sin `finanzas-rapido.keystore` y `signing.env` en `android/` no compiles: `build.sh` crearía otra clave y la
+   APK no se instalaría encima. Pide al propietario que los ponga él desde su copia privada (un ZIP); que no los
+   pegue en el chat. La huella SHA-256 del certificado empieza por `70ee444f` (`apksigner verify --print-certs`).
+3. **Móvil**: el propietario exporta una copia, activa «Depuración USB» e «Instalar vía USB» (Opciones de desarrollador)
+   y acepta el aviso en pantalla. `adb` viene en las *platform-tools* de Google.
+4. **Instalar encima**, con el permiso del propietario: `adb devices` y `adb install -r android/Finanzas.apk`. **Nunca
+   `adb uninstall` ni borrar datos**: se perderían. Si falla por la firma, para y averigua por qué.
+5. **Comprobar**: `adb shell dumpsys package io.finanzas.rapido | grep versionName` y que los datos siguen ahí.
+6. **Avisos**: el permiso se conserva al actualizar. Si se ha perdido, solo para esta app:
+   `adb shell cmd appops set io.finanzas.rapido ACCESS_RESTRICTED_SETTINGS allow` y
+   `adb shell cmd notification allow_listener io.finanzas.rapido/io.finanzas.rapido.PaymentListener`.
+7. Al terminar, recuérdale que desactive las opciones de USB. No propongas desactivar Play Protect.
 
 **Service worker**: estrategia de red primero con `cache: 'no-cache'`. Con conexión siempre llega la última
 versión; sin conexión se usa la copia guardada.
