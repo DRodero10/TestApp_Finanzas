@@ -84,7 +84,7 @@ public class AlertsActivity extends Activity {
         LinearLayout c = card("Leer los avisos de pago");
         if (reads) text(c, "Activado. Cuando pagues, te preguntará si quieres apuntarlo.", 14, R.color.text2, false);
         else {
-            text(c, "Permite que «Finanzas» lea las notificaciones para detectar los pagos. Solo guarda la cantidad y el comercio.",
+            text(c, "Permite que «Finanzas» lea las notificaciones para detectar los pagos y los Bizum que recibes. Solo guarda la cantidad y el comercio o quién lo envía.",
                 14, R.color.text2, false);
             button(c, "Dar permiso", true, () -> go(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
             if (Build.VERSION.SDK_INT >= 33) {
@@ -120,7 +120,7 @@ public class AlertsActivity extends Activity {
         SimpleDateFormat day = new SimpleDateFormat("d MMM, HH:mm", new Locale("es", "ES"));
         for (int i = items.size() - 1; i >= Math.max(0, items.size() - 15); i--) {
             Store.Item it = items.get(i);
-            text(c, Links.euros(it.cents) + (it.place.isEmpty() ? "" : " · " + it.place), 15, R.color.text, true);
+            text(c, (it.cents < 0 ? "+" : "") + Links.euros(it.cents) + (it.place.isEmpty() ? "" : " · " + it.place), 15, R.color.text, true);
             text(c, day.format(new Date(it.t)) + (it.sent ? " · ya revisado" : " · por apuntar"), 13, R.color.text2, false);
         }
         if (pending > 0) button(c, pending == 1 ? "Apuntar 1 pago" : "Apuntar " + pending + " pagos", true,

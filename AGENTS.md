@@ -110,7 +110,7 @@ actualizan solas.
 | `load()` / `save(json)` | Lee y guarda los datos (`save` devuelve si ha podido). |
 | `exportBackup(json, nombre)` / `importBackup()` | Copia de seguridad; responden con `window.onExportDone(ok)` y `window.onImportData(texto)`. |
 | `toast()`, `exit()` | Aviso nativo y salir de la app. |
-| `pendingPayments()` | Texto JSON `[[ms, céntimos, "comercio", cuenta], …]` con los pagos detectados sin apuntar. `cuenta`: `normal`, `coche` o `ahorros` (ausente u otro valor: `normal`). |
+| `pendingPayments()` | Texto JSON `[[ms, céntimos, "comercio", cuenta], …]` con los pagos detectados sin apuntar. Céntimos negativos: dinero recibido (Bizum), y el texto dice de quién. `cuenta`: `normal`, `coche` o `ahorros` (ausente u otro valor: `normal`). |
 | `paymentsDone("ms,ms,…")` | Marca esos pagos como resueltos: apuntados, «No apuntar», ya revisados o no válidos. |
 | `openAlerts()` | Abre la pantalla nativa «Widget y avisos de pago» (Ajustes solo la muestra si existe). |
 | `dataChanged()` | Si la otra pantalla (app o ventanita) ha guardado datos que esta no ha leído. |
@@ -135,7 +135,8 @@ Forma actual (ver `defaults()` para el detalle):
 ```js
 {
   version, categories: { gasto: [...], ingreso: [...] },   // categorías con subtipos opcionales (subs)
-  movements: [{ id, type: 'gasto'|'ingreso', amount, category, sub?, date: 'YYYY-MM-DD', note, created, rec? }],
+  movements: [{ id, type: 'gasto'|'ingreso', amount, category, sub?, date: 'YYYY-MM-DD', note, created, rec?,
+               back?: [{ id, amount, date, note, created }] }],   // back: lo que otros devolvieron de un gasto
   car:     { start, startDate, movements: [{ id, kind, amount, date, note, created, src? }] },
   savings: { start, startDate, movements: [...] },   // una retirada puede llevar rec (cobro de suscripción)
   recurring: [{ id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual', start, n, created, img? }],
@@ -151,7 +152,7 @@ Forma actual (ver `defaults()` para el detalle):
    descarta.**
 4. Los movimientos antiguos sin un campo nuevo deben seguir comportándose como antes (por ejemplo, `carSrc()` y
    `savSrc()` y `recSrc()` dan un valor por defecto cuando falta `src`). El formato 6 añadió el origen
-   de las suscripciones, el 7 su foto (`img`) y el 8, el actual, lo ya revisado del banco (`bank`).
+   de las suscripciones, el 7 su foto (`img`), el 8 lo ya revisado del banco (`bank`) y el 9, el actual, `back`.
 
 ## 6. Reglas de negocio y por qué
 
@@ -179,6 +180,12 @@ Forma actual (ver `defaults()` para el detalle):
   al nombre (`logoFor()`, en `logos.js`) o el icono de la categoría. La foto se reduce en el móvil a un JPEG de 128px
   incrustado (`readPhoto()`), va en las copias y `sanitize()` solo acepta ese formato (`isPhoto()`). Los logos van
   dentro de la app: no los pidas a otra web (la CSP lo impide y revelaría qué servicios paga el usuario).
+- **Gastos compartidos** (`back`): si pagas 20 € y te devuelven 10 €, el gasto guarda `amount` 2000 (lo que salió del
+  banco) y la devolución en `back`. **Cuenta lo que te costó** (`netCost()`), en el mes del gasto, y no es un ingreso.
+  `expenses()` ya devuelve el neto en `amount` (y lo pagado en `paid`); quien lea `S.movements` directamente ve lo pagado.
+  Las devoluciones nunca suman más que el gasto. Se apuntan a mano en el gasto o al revisar dinero recibido (del banco o
+  de un aviso): `sharedWith()` da los gastos posibles, también los de la misma hoja, y `shareGuess()` propone el que cuadra
+  al dividirlo entre varias personas. Para detectar duplicados cuentan como entradas de la cuenta normal.
 - **Apuntar rápido**: `saveQuick()` guarda directamente si la frase trae cantidad y se reconoce la categoría; si no,
   abre el formulario. `guesser()` da prioridad a lo que el usuario ya apuntó y luego a `KEYWORDS`.
 - **Enlaces** (`openLink()`): `#nuevo`, `#banco`, `#apuntar=texto` y `#pagos=[[ms, céntimos, comercio], …]` los usan el acceso directo del icono, los widgets y
@@ -186,7 +193,8 @@ Forma actual (ver `defaults()` para el detalle):
   texto va tras `#` para que no llegue al servidor.
 - **App de Android** (`android/`, paquete `io.finanzas.rapido`): la web, el widget y los avisos de pago (contrato en §4).
   No tiene permiso de Internet y no debe tenerlo. `PaymentListener` solo usa el texto de las apps elegidas; de las demás
-  guarda solo el nombre del paquete. `Payment` interpreta el aviso (pruebas: `android/test.sh`). La hora identifica cada
+  guarda solo el nombre del paquete. `Payment` interpreta el aviso, sea un pago o dinero que te manda otra persona (pruebas: `android/test.sh`). No se
+  detectan nóminas, devoluciones de comercios ni solicitudes de Bizum. La hora identifica cada
   pago, así que reenviarlo no lo duplica. Un pago sigue pendiente hasta `paymentsDone`; lo que se deja sin elegir vuelve
   a salir. Se compila con `android/build.sh`; sube `versionCode` y firma siempre con la misma clave
   (`finanzas-rapido.keystore` y `signing.env`, que nunca se suben).

@@ -7,8 +7,8 @@
    ===================================================================== */
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
-const SCHEMA = 8;
-const APP_VERSION = '3.5';
+const SCHEMA = 9;
+const APP_VERSION = '3.6';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -141,7 +141,9 @@ function defaults() {
         { id: 'otros_i', name: 'Otros' },
       ],
     },
-    movements: [],                                   // {id, type:'gasto'|'ingreso', amount, category, sub?, date:'YYYY-MM-DD', note, created}
+    // {id, type:'gasto'|'ingreso', amount, category, sub?, date:'YYYY-MM-DD', note, created, back?}. En un gasto, `amount` es
+    // lo que pagaste y `back` lo que otros te han devuelto de él: [{id, amount, date, note, created}].
+    movements: [],
     car: { start: null, startDate: null, movements: [] }, // movements: {id, kind, amount, date, note, created}
     savings: { start: null, startDate: null, movements: [] }, // igual que car, con kind 'deposito' | 'retirada' y rec?
     // Suscripciones y gastos fijos: {id, name, amount, category, sub?, src?: 'nomina'|'ahorros', freq: 'mensual'|'anual',
@@ -171,6 +173,7 @@ function migrate(d) {
   // v6: las suscripciones pueden cobrarse de ahorros (`src`). No hay nada que convertir: sin `src` es de la nómina.
   // v7: las suscripciones pueden llevar una foto propia (`img`). Tampoco hay nada que convertir.
   // v8: se recuerdan los movimientos del banco ya revisados (`bank.seen`); empieza vacío.
+  // v9: un gasto puede llevar lo que otros te devolvieron de él (`back`). Nada que convertir.
   if (!d.version || d.version < 2) {
     // v2: nuevas categorías (Gastos del piso, Coche, Seguros) con tipos. Se toma la lista nueva y se conserva
     // al final cualquier categoría que no esté en ella; los movimientos no cambian.
@@ -256,6 +259,11 @@ function sanitize(d, base) {
   const movements = d.movements.map(m => {
     const c = cleanEntry(m, { type: ['gasto', 'ingreso'], category: ids('gasto').concat(ids('ingreso')), sub: subs });
     if (c && typeof m.rec === 'string' && ID_RE.test(m.rec)) c.rec = m.rec;
+    if (c && c.type === 'gasto' && Array.isArray(m.back)) {
+      let left = c.amount; // nunca se devuelve más de lo que se pagó
+      const back = m.back.slice(0, 50).map(b => cleanEntry(b, {})).filter(b => b && b.amount <= left && (left -= b.amount, true));
+      if (back.length) c.back = back;
+    }
     return c;
   }).filter(m => m && m.type && m.category && ids(m.type).includes(m.category));
   const recurring = (Array.isArray(d.recurring) ? d.recurring : []).map(r => {
@@ -358,6 +366,8 @@ const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 const eur = c => EUR.format(c / 100);
 const eurSigned = c => (c > 0 ? '+' : c < 0 ? '−' : '') + EUR.format(Math.abs(c) / 100);
 const sum = a => a.reduce((t, x) => t + x.amount, 0);
+/** Lo que te ha costado de verdad un gasto: lo pagado menos lo que otros te han devuelto. */
+const netCost = m => m.amount - sum(m.back || []);
 const pct = (v, t) => t ? Math.round(v / t * 100) + '%' : '';
 
 function parseAmount(s) {
@@ -496,10 +506,13 @@ const recEvery = r => r.freq === 'anual'
   ? `cada año el ${shortDate(r.start)}`
   : `cada mes el día ${Number(r.start.slice(8))}`;
 
-/** Gastos del periodo, incluidas las aportaciones a la hucha del coche pagadas con la nómina (cuentan como Transporte). */
+/**
+ * Gastos del periodo, incluidas las aportaciones a la hucha del coche pagadas con la nómina (cuentan como Transporte).
+ * Si te han devuelto una parte, `amount` es lo que te ha costado y `paid` lo que pagaste.
+ */
 function expenses(prefix) {
   const inP = inPeriod(prefix);
-  const own = S.movements.filter(m => m.type === 'gasto' && inP(m));
+  const own = S.movements.filter(m => m.type === 'gasto' && inP(m)).map(m => (m.back ? Object.assign({}, m, { amount: netCost(m), paid: m.amount }) : m));
   const car = S.car.movements.filter(m => m.kind === 'aportacion' && carSrc(m) === 'nomina' && inP(m)).map(m => ({
     id: m.id, type: 'gasto', category: 'transporte', amount: m.amount, date: m.date, created: m.created,
     note: 'Aportación hucha coche' + (m.note ? ' · ' + m.note : ''), car: true,
@@ -699,10 +712,10 @@ function flow(label, cents, cls, arrow) {
   return `<div class="flow ${cls}"><div class="l">${icon(arrow)}${label}</div>${amountHTML(eur(cents), 'v')}</div>`;
 }
 
-/** Fila de un movimiento: icono, nombre, detalle y cantidad. `tag` es 'button' si se puede editar. */
-function row(tag, attrs, mark, name, detail, amount, positive) {
+/** Fila de un movimiento: icono, nombre, detalle, cantidad y una segunda línea opcional. `tag` es 'button' si se puede editar. */
+function row(tag, attrs, mark, name, detail, amount, positive, more) {
   return `<${tag} class="row"${attrs}>${mark}
-    <span class="rt"><span class="rn">${name}</span>${detail ? `<span class="rs">${detail}</span>` : ''}</span>
+    <span class="rt"><span class="rn">${name}</span>${detail ? `<span class="rs">${detail}</span>` : ''}${more ? `<span class="rs back">${more}</span>` : ''}</span>
     <span class="ra ${positive ? 'pos' : ''}">${amount}</span></${tag}>`;
 }
 const act = (name, id) => ` data-act="${name}" data-id="${esc(id)}"`;
@@ -714,7 +727,8 @@ function rowMov(m) {
   const info = catInfo(m.type, m.category), sub = m.sub ? subName(m.type, m.category, m.sub) : '';
   const name = (inc ? 'Ingreso · ' : '') + info.name + (sub ? ' · ' + sub : '');
   return row('button', act(m.car ? 'editcar' : 'edit', m.id), m.rec ? chargeMark(m) : ico(info.icon, info.color), esc(name),
-    m.rec ? repeats(esc(m.note)) : esc(m.note), (inc ? '+' : '−') + eur(m.amount), inc);
+    m.rec ? repeats(esc(m.note)) : esc(m.note), (inc ? '+' : '−') + eur(m.amount), inc,
+    m.paid ? `Pagaste ${eur(m.paid)}, te dieron ${eur(m.paid - m.amount)}` : '');
 }
 
 function rowCar(m) {
@@ -796,7 +810,7 @@ function quickCard() {
   const last = ui.quickId && S.movements.find(m => m.id === ui.quickId), often = frequent();
   return `<section class="card quick"><h2>Apuntar rápido <button class="link" data-act="bank">Importar del banco</button></h2>
     ${quickInput()}
-    ${last ? `<p class="q-last"><span>${eur(last.amount)} en ${esc(catInfo('gasto', last.category).name)}${last.date === today() ? '' : ' · ' + shortDate(last.date)}</span>
+    ${last ? `<p class="q-last"><span>${eur(netCost(last))} en ${esc(catInfo('gasto', last.category).name)}${last.date === today() ? '' : ' · ' + shortDate(last.date)}</span>
       <button class="link" data-act="edit" data-id="${esc(last.id)}">Cambiar</button></p>` : ''}
     ${quickChips(often)}
   </section>`;
@@ -838,7 +852,7 @@ function popSaved(ok, m, act, name) {
   pop.direct = false;
   if (ui.form) closeSheet();
   const mk = curMonth(), left = sum(incomes(mk)) - sum(expenses(mk)) - sum(toSavings(mk));
-  popDone(`${eur(m.amount)} · ${name}`, left > 0 ? `Te quedan ${eur(left)} este mes` : '', act, m.id);
+  popDone(`${eur(netCost(m))} · ${name}`, left > 0 ? `Te quedan ${eur(left)} este mes` : '', act, m.id);
 }
 function popReload() {
   const d = parseJson(store.load());
@@ -878,7 +892,7 @@ function viewMonth() {
   const tE = sum(exp), tI = sum(inc), tS = sum(sav), left = tI - tE - tS;
   const byCat = {};
   exp.forEach(m => { byCat[m.category] = (byCat[m.category] || 0) + m.amount; });
-  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1])
+  const cats = Object.entries(byCat).filter(c => c[1] > 0).sort((a, b) => b[1] - a[1])
     .map(([id, value]) => Object.assign({ id, value }, catInfo('gasto', id)));
   if (ui.filterCat && !byCat[ui.filterCat]) ui.filterCat = null;
 
@@ -1267,7 +1281,7 @@ function openMovForm(id) {
   const m = id && S.movements.find(x => x.id === id);
   const month = ui.tab === 'mes' ? ui.month : curMonth();
   ui.form = m
-    ? { kind: 'mov', id: m.id, created: m.created, type: m.type, amount: amountText(m.amount), category: m.category, sub: m.sub || null, date: m.date, note: m.note || '' }
+    ? { kind: 'mov', id: m.id, created: m.created, type: m.type, amount: amountText(m.amount), category: m.category, sub: m.sub || null, date: m.date, note: m.note || '', back: (m.back || []).slice() }
     : { kind: 'mov', type: 'gasto', amount: '', category: null, sub: null, date: month === curMonth() ? today() : periodRange(month).from, note: '', auto: true };
   renderSheet(!m);
 }
@@ -1370,15 +1384,15 @@ window.onPaymentsChanged = () => {
 
 /**
  * Abre la hoja de revisión con pagos [[hora en ms, céntimos, comercio, cuenta?], …], de un enlace #pagos= o de la app de
- * Android. La hora identifica el pago: si se vuelve a enviar uno ya revisado, no se ofrece otra vez.
+ * Android. Con céntimos negativos es dinero recibido (un Bizum). La hora identifica el pago: si se vuelve a enviar uno ya revisado, no se ofrece otra vez.
  */
 function openPayments(list) {
   const sent = (Array.isArray(list) ? list : []).slice(0, 100);
   const rows = sent.map(p => {
-    const t = Array.isArray(p) ? Number(p[0]) : NaN, cents = cleanAmount(p && p[1]);
+    const t = Array.isArray(p) ? Number(p[0]) : NaN, given = Number(p && p[1]) < 0, cents = cleanAmount(p && Math.abs(p[1]));
     if (!cents || !(t > 1e12 && t <= Date.now() + 6e4)) return null;
     const acc = accounts().includes(p[3]) ? p[3] : 'normal';
-    return { date: ymd(new Date(t)), amount: -cents, text: cleanText(p[2], 80).trim() || 'Pago con tarjeta', key: 'pago|' + t, acc };
+    return { date: ymd(new Date(t)), amount: given ? cents : -cents, text: cleanText(p[2], 80).trim() || (given ? 'Dinero recibido' : 'Pago con tarjeta'), key: 'pago|' + t, acc };
   }).filter(Boolean);
   const all = bankRows(rows), offered = new Set(all.map(r => r.key));
   // Lo que no se va a ofrecer (ya revisado o no válido) deja de estar pendiente.
@@ -1429,13 +1443,37 @@ function accountPool(acc) {
   // De los ahorros, sin los cobros de suscripciones ni lo que entra de otro sitio: no pasan por la cuenta normal.
   const transfers = S.savings.movements.filter(m => !m.rec && !(m.kind === 'deposito' && savSrc(m) === 'fuera'));
   return S.movements.map(m => ({ date: m.date, amount: m.type === 'ingreso' ? m.amount : -m.amount }))
+    .concat(S.movements.flatMap(m => m.back || []).map(b => ({ date: b.date, amount: b.amount })))
     .concat(signed(transfers, SAV_KINDS).map(p => ({ date: p.date, amount: -p.amount })))
     .concat(next(false))
     .concat(S.car.movements.filter(m => m.src !== 'ahorros').map(m => ({ date: m.date, amount: m.kind === 'blablacar' ? m.amount : -m.amount })));
 }
 
+/**
+ * Gastos de los que un dinero recibido puede ser la parte de otra persona: los ya apuntados y los de la misma hoja (que se
+ * apuntan a la vez), de dos meses antes a una semana después y con bastante por devolver.
+ */
+function sharedWith(r, rows) {
+  const day = dayNumber(r.date), near = d => { const n = day - dayNumber(d); return n >= -7 && n <= 60; };
+  const name = m => m.note || (m.sub && subName('gasto', m.category, m.sub)) || catInfo('gasto', m.category).name;
+  return S.movements.filter(m => m.type === 'gasto' && near(m.date) && netCost(m) >= r.amount)
+    .map(m => ({ v: 'back|m|' + m.id, name: name(m), date: m.date, amount: m.amount }))
+    .concat(rows.filter(o => o.acc === 'normal' && !o.dup && -o.amount >= r.amount && near(o.date))
+      .map(o => ({ v: 'back|r|' + o.hash, name: o.note, date: o.date, amount: -o.amount })))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40);
+}
+/** Propone el gasto de la última semana del que lo recibido es la parte justa entre 2 (antes que entre 3, 4…) si solo hay uno. */
+function shareGuess(r, rows) {
+  const near = sharedWith(r, rows).filter(s => Math.abs(dayNumber(r.date) - dayNumber(s.date)) <= 7);
+  for (let n = 2; n <= 6; n++) {
+    const hits = near.filter(s => Math.abs(s.amount / n - r.amount) < 1);
+    if (hits.length) return hits.length === 1 ? hits[0].v : '';
+  }
+  return '';
+}
+
 /** Destino propuesto para un movimiento según su cuenta; '' si no está claro. */
-function bankGuess(r, guess) {
+function bankGuess(r, guess, rows) {
   const out = r.amount < 0, text = plain(r.text);
   if (r.acc === 'ahorros') return out ? 'sav|retirada|' : /\b(interes|intereses|remunera)/.test(text) ? 'sav|deposito|fuera' : '';
   if (r.acc === 'coche') {
@@ -1443,8 +1481,8 @@ function bankGuess(r, guess) {
     const g = guess.gasto(r.note);
     return g && !['coche', 'transporte'].includes(g.category) ? '' : 'car|gasolina|';
   }
-  const type = out ? 'gasto' : 'ingreso', g = guess[type](r.note);
-  return g ? [type, g.category, g.sub || ''].join('|') : '';
+  const type = out ? 'gasto' : 'ingreso', share = out ? '' : shareGuess(r, rows), g = guess[type](r.note);
+  return share || (g ? [type, g.category, g.sub || ''].join('|') : '');
 }
 
 /** Prepara lo leído del banco: quita lo ya revisado, detecta lo ya apuntado a mano y propone destino. */
@@ -1468,7 +1506,7 @@ function bankRows(rows) {
     const hit = !r.dup && (byAmount.get(r.acc + r.amount) || []).find(p => !p.used && Math.abs(dayNumber(p.date) - dayNumber(r.date)) === gap);
     if (hit) { hit.used = r.dup = true; r.v = '-'; }
   }
-  for (const r of list) if (!r.dup) r.v = bankGuess(r, guess);
+  for (const r of list) if (!r.dup) r.v = bankGuess(r, guess, list);
   return list.sort((a, b) => b.date.localeCompare(a.date));
 }
 const bankKey = r => plain(r.note).replace(/\b\d+\b/g, '').trim() + (r.amount < 0 ? '-' : '+');
@@ -1478,7 +1516,7 @@ function bankOptions(r) {
   const out = r.amount < 0, type = out ? 'gasto' : 'ingreso', opt = (v, l) => `<option value="${esc(v)}"${v === r.v ? ' selected' : ''}>${esc(l)}</option>`;
   const cats = () => catList(type).map(c => {
     const subs = subList(type, c.id);
-    return subs.length ? `<optgroup label="${esc(c.name)}">${subs.map(s => opt(`${type}|${c.id}|${s.id}`, `${c.name} · ${s.name}`)).join('')}</optgroup>` : opt(`${type}|${c.id}|`, c.name);
+    return subs.length ? `<optgroup label="${esc(c.name)}">${subs.map(s => opt(`${type}|${c.id}|${s.id}`, `${c.name} · ${s.name}`)).join('')}</optgroup>` : opt(`${type}|${c.id}|`, (out ? '' : 'Ingreso · ') + c.name);
   }).join('');
   const sav = S.savings.start != null, car = S.car.start != null;
   let list;
@@ -1486,9 +1524,12 @@ function bankOptions(r) {
     : opt('car|blablacar|', 'BlaBlaCar') + opt('car|aportacion|nomina', 'Aportación de la nómina') + (sav ? opt('car|aportacion|ahorros', 'Aportación de ahorros') : '');
   else if (r.acc === 'ahorros') list = out ? opt('sav|retirada|', 'Sacar de ahorros') + (car ? opt('car|aportacion|ahorros', 'Aportación a la hucha del coche') : '')
     : opt('sav|deposito|nomina', 'Meter: de la nómina') + opt('sav|deposito|fuera', 'Meter: de otro sitio');
-  else list = cats() + (out
+  else {
+    const shared = out ? [] : sharedWith(r, ui.form.rows);
+    list = (shared.length ? `<optgroup label="Restarlo de un gasto">${shared.map(s => opt(s.v, `Su parte de ${s.name} · ${eur(s.amount)} · ${shortDate(s.date)}`)).join('')}</optgroup>` : '') + cats() + (out
     ? (sav ? opt('sav|deposito|', 'Pasado a ahorros') : '') + (car ? opt('car|gasolina|', 'Gasolina (hucha del coche)') + opt('car|aportacion|', 'Aportación a la hucha del coche') : '')
     : (car ? opt('car|blablacar|', 'BlaBlaCar (hucha del coche)') : '') + (sav ? opt('sav|retirada|', 'Sacado de ahorros') : ''));
+  }
   return opt('', 'Elige…') + opt('-', 'No apuntar') + list;
 }
 const bankReady = () => ui.form.rows.filter(r => r.v && r.v !== '-').length;
@@ -1521,7 +1562,7 @@ function renderBank() {
 function chooseBank(el) {
   const rows = ui.form.rows, r = rows[el.dataset.bank], key = bankKey(r);
   r.v = el.value;
-  for (const [i, o] of rows.entries()) if (o !== r && !o.v && r.v && o.acc === r.acc && bankKey(o) === key) o.v = r.v;
+  for (const [i, o] of rows.entries()) if (o !== r && !o.v && r.v && !r.v.startsWith('back|') && o.acc === r.acc && bankKey(o) === key) o.v = r.v;
   document.querySelectorAll('[data-bank]').forEach(s => { s.value = rows[s.dataset.bank].v; s.classList.toggle('todo', !s.value); });
   $('[data-act="banksave"]').textContent = bankLabel();
 }
@@ -1529,13 +1570,28 @@ function chooseBank(el) {
 function saveBank() {
   const rows = ui.form.rows.filter(r => r.v), n = bankReady(), now = Date.now();
   if (!rows.length) return toast('Elige la categoría de alguno');
-  const ids = [];
-  rows.forEach((r, i) => {
+  // Lo que pagan otros se resta de su gasto, que puede ser uno de esta misma hoja. Se comprueba antes de tocar nada.
+  const isBack = r => r.v.startsWith('back|'), left = new Map();
+  for (const r of rows.filter(isBack)) {
+    const [, from, id] = r.v.split('|'), row = from === 'r' && ui.form.rows.find(o => o.hash === id), m = from === 'm' && S.movements.find(x => x.id === id);
+    if (row ? !row.v.startsWith('gasto|') : !m) return toast(row ? `Pon la categoría de «${row.note}» para restarle lo que te han dado` : 'Ese gasto ya no está: elige otro');
+    if (!left.has(r.v)) left.set(r.v, row ? -row.amount : netCost(m));
+    left.set(r.v, left.get(r.v) - r.amount);
+    if (left.get(r.v) < 0) return toast(`Te dan más de lo que costó «${row ? row.note : m.note || catInfo('gasto', m.category).name}»`);
+  }
+  const ids = [], made = new Map();
+  rows.sort((a, b) => isBack(a) - isBack(b)).forEach((r, i) => {
     S.bank.seen.push(r.hash);
     if (r.v === '-') return;
     // El tercer campo es el subtipo de una categoría o, en las cuentas aparte, de dónde sale el dinero.
     const [to, kind, extra] = r.v.split('|'), m = { id: uid() + '-' + i.toString(36), amount: Math.abs(r.amount), date: r.date, note: r.note, created: now + i };
     ids.push(m.id);
+    if (to === 'back') {
+      const cost = kind === 'r' ? made.get(extra) : S.movements.find(x => x.id === extra);
+      cost.back = (cost.back || []).concat(m);
+      return;
+    }
+    made.set(r.hash, m);
     if (to === 'sav') S.savings.movements.push(Object.assign(m, { kind }, kind === 'deposito' ? { src: extra || 'nomina' } : {}));
     else if (to === 'car') S.car.movements.push(Object.assign(m, { kind }, kind === 'aportacion' ? { src: extra || 'nomina' } : {}));
     else S.movements.push(Object.assign(m, { type: to, category: kind }, extra ? { sub: extra } : {}));
@@ -1558,6 +1614,7 @@ function undoBank() {
   if (!last || !confirm(`Se quitarán los movimientos que añadiste de golpe el ${shortDate(last.date)}. ¿Continuar?`)) return;
   const ids = new Set(last.ids), seen = new Set(last.seen), keep = m => !ids.has(m.id);
   for (const box of [S, S.savings, S.car]) box.movements = box.movements.filter(keep);
+  for (const m of S.movements) if (m.back) { m.back = m.back.filter(keep); if (!m.back.length) delete m.back; }
   S.bank = { seen: S.bank.seen.filter(h => !seen.has(h)), last: null };
   persist();
   render();
@@ -1588,6 +1645,7 @@ function readForm() {
   f.amount = $('#f-amount').value;
   f.date = $('#f-date').value;
   f.note = $('#f-note').value;
+  if ($('#b-amount')) { f.backAmount = $('#b-amount').value; f.backNote = $('#b-note').value; }
 }
 
 const formMark = () => recMark({ name: ui.form.note, img: ui.form.img, category: ui.form.category }, 'lg');
@@ -1632,6 +1690,18 @@ async function readPhoto(file) {
 }
 
 const catChip = (type, c) => `${ico(icon(c.id), catInfo(type, c.id).color, 'xs')}<span>${esc(c.name)}</span>`;
+
+/** Parte del formulario de un gasto con lo que otros te han devuelto de él. Los campos solo salen si se piden. */
+function backFields(f) {
+  const list = f.back || [], paid = parseAmount(f.amount);
+  return `<div class="backs">${list.length ? `<p class="sub-label">Te han devuelto</p>
+    <div class="list">${list.map(b => `<div class="back-row"><span>${esc(b.note || 'Sin nombre')}<small>${shortDate(b.date)}</small></span><b>+${eur(b.amount)}</b>
+      <button class="x" data-act="bdel" data-id="${esc(b.id)}" aria-label="Quitar ${esc(eur(b.amount))}">${icon('x')}</button></div>`).join('')}</div>
+    ${paid >= sum(list) ? `<div class="kv"><span>Te ha costado</span><span>${eur(paid - sum(list))}</span></div>` : ''}` : ''}
+    ${f.backOpen ? `<div class="back-new"><label class="field"><span>¿Cuánto te han dado?</span><input id="b-amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00 €" autocomplete="off" value="${esc(f.backAmount || '')}"></label>
+      <label class="field"><span>¿Quién? (opcional)</span><input id="b-note" enterkeyhint="done" autocomplete="off" maxlength="80" placeholder="p. ej. Ana" value="${esc(f.backNote || '')}"></label></div>`
+    : `<button class="secondary" data-act="bopen">${list.length ? 'Añadir a otra persona' : 'Alguien me ha pagado su parte'}</button>`}</div>`;
+}
 
 /** Control segmentado «de dónde sale el dinero» (ver SOURCES). */
 const sourceSeg = (key, src) => `<div class="seg">${Object.entries(SOURCES[key]).map(([k, v]) =>
@@ -1722,6 +1792,7 @@ function renderSheet(focus) {
     <label class="field"><span>${noteLabel}</span><input id="f-note" enterkeyhint="done" autocomplete="off" maxlength="${isRec ? 40 : 80}" placeholder="${notePh}" value="${esc(f.note)}"></label>
     ${mark}
     <label class="field"><span>${dateLabel}</span><input id="f-date" type="date" value="${esc(f.date)}"></label>
+    ${f.kind === 'mov' && f.type === 'gasto' ? backFields(f) : ''}
     ${isRec ? `<p class="hint">Se repite ${f.freq === 'anual' ? 'cada año ese mismo día' : 'cada mes ese mismo día'}. Si eliges una fecha pasada, también se apuntan los cobros desde entonces.</p>` : ''}`,
   `${f.id ? '<button class="danger" data-act="fdelete">Eliminar</button>' : ''}
     <button class="primary" data-act="fsave">${f.id ? 'Guardar cambios' : 'Añadir'}</button>`);
@@ -1784,6 +1855,17 @@ function saveForm() {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('Elige una fecha');
   const base = { id: f.id || uid(), amount, date: f.date, note: f.note.trim(), created: f.created || Date.now() };
   if (f.kind === 'rec') return saveRec(f, amount);
+  const back = (f.back || []).slice();
+  if (f.kind === 'mov' && f.type !== 'gasto' && back.length) return toast('Quita antes lo que te han devuelto de este gasto');
+  if (f.kind === 'mov' && f.type === 'gasto') {
+    if (f.backOpen && (f.backAmount || '').trim()) {
+      const given = parseAmount(f.backAmount);
+      if (!(given > 0)) return toast('Escribe cuánto te han dado');
+      back.push({ id: uid(), amount: given, date: f.id ? today() : f.date, note: (f.backNote || '').trim(), created: Date.now() });
+    }
+    if (sum(back) > amount) return toast('Te han devuelto más de lo que pagaste');
+    if (back.length) base.back = back;
+  }
   if (f.kind === 'mov' && f.type === 'ahorro') {
     if (S.savings.start == null) return toast('Primero crea tu cuenta en la pestaña Ahorros');
     // Si era un gasto o ingreso ya guardado, pasa a ahorros: se quita de los movimientos para no contarlo dos veces.
@@ -1850,7 +1932,7 @@ function deleteForm() {
     render();
     return toast('Suscripción eliminada');
   }
-  if (!confirm('¿Eliminar este movimiento?')) return;
+  if (!confirm(f.back && f.back.length ? '¿Eliminar este gasto y lo que te devolvieron de él?' : '¿Eliminar este movimiento?')) return;
   const arr = f.kind === 'mov' ? S.movements : FUNDS[f.kind].store().movements;
   const i = arr.findIndex(x => x.id === f.id);
   if (i >= 0) arr.splice(i, 1);
@@ -1973,6 +2055,8 @@ const ACTIONS = {
   fsub: el => { readForm(); ui.form.sub = el.dataset.id; renderSheet(); },
   fkind: el => { readForm(); ui.form.fk = el.dataset.v; if (SOURCES[ui.form.fk] && !SOURCES[ui.form.fk][ui.form.src]) ui.form.src = 'nomina'; renderSheet(); },
   fsrc: el => { readForm(); ui.form.src = el.dataset.v; renderSheet(); },
+  bopen: () => { readForm(); ui.form.backOpen = true; renderSheet(); $('#b-amount').focus(); },
+  bdel: el => { readForm(); ui.form.back = ui.form.back.filter(b => b.id !== el.dataset.id); renderSheet(); },
   fsave: saveForm,
   fdelete: deleteForm,
   close: closeSheet,

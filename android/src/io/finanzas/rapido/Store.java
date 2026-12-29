@@ -21,7 +21,7 @@ import java.util.Set;
 final class Store {
     static final class Item {
         long t;          // cuándo se pagó (ms); también lo identifica
-        long cents;
+        long cents;      // negativo si es dinero recibido
         String place;
         String pkg;
         boolean sent;    // ya revisado en la app (apuntado o descartado)
@@ -123,7 +123,7 @@ final class Store {
     Item add(String pkg, Payment p, long time) {
         synchronized (Store.class) {
             List<Item> items = items();
-            Item same = same(items, pkg, p.cents, time);
+            Item same = same(items, pkg, p, time);
             if (same != null) {
                 boolean changed = false;
                 if (WALLETS.contains(same.pkg) && !WALLETS.contains(pkg)) {
@@ -150,10 +150,12 @@ final class Store {
     }
 
     /** El pago que ya estaba guardado: antes el de la misma app; si no, el que forme pareja con Wallet. */
-    private static Item same(List<Item> items, String pkg, long cents, long time) {
+    private static Item same(List<Item> items, String pkg, Payment p, long time) {
         Item pair = null;
         for (Item it : items) {
-            if (it.cents != cents || Math.abs(it.t - time) > SAME_PAYMENT) continue;
+            if (it.cents != p.cents || Math.abs(it.t - time) > SAME_PAYMENT) continue;
+            // Dos amigos pueden mandar lo mismo a la vez: son dos Bizum.
+            if (p.cents < 0 && !it.place.equals(p.place)) continue;
             if (it.pkg.equals(pkg)) return it;
             if (pair == null && (WALLETS.contains(pkg) || WALLETS.contains(it.pkg))) pair = it;
         }

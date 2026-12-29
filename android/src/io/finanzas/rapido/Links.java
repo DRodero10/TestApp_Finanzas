@@ -13,7 +13,7 @@ import java.util.Locale;
 final class Links {
     static final int MAX = 60; // pagos por enlace
 
-    /** [[hora, céntimos, "comercio", "uso"], …]. El uso se mira ahora, por si se ha cambiado después del pago. */
+    /** [[hora, céntimos, "comercio", "uso"], …], con céntimos negativos si es dinero recibido. El uso se mira ahora, por si se ha cambiado después del pago. */
     static JSONArray json(Store store, List<Store.Item> items) {
         JSONArray all = new JSONArray();
         for (Store.Item it : items) all.put(new JSONArray().put(it.t).put(it.cents).put(it.place).put(store.use(it.pkg)));
@@ -30,6 +30,6 @@ final class Links {
     }
 
     static String euros(long cents) {
-        return String.format(new Locale("es", "ES"), "%,.2f €", cents / 100.0);
+        return String.format(new Locale("es", "ES"), "%,.2f €", Math.abs(cents) / 100.0);
     }
 }

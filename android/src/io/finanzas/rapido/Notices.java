@@ -25,8 +25,10 @@ final class Notices {
         nm.notify(id(it.t), new Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_plus)
             .setColor(c.getColor(R.color.accent))
-            .setContentTitle("¿Apuntar " + Links.euros(it.cents) + (it.place.isEmpty() ? "" : " en " + it.place) + "?")
-            .setContentText(use.equals("coche") ? "Toca para apuntarlo · Coche"
+            .setContentTitle(it.cents < 0 ? "Has recibido " + Links.euros(it.cents) + (it.place.isEmpty() ? "" : " · " + it.place)
+                : "¿Apuntar " + Links.euros(it.cents) + (it.place.isEmpty() ? "" : " en " + it.place) + "?")
+            .setContentText(it.cents < 0 && use.equals("normal") ? "Toca para restarlo de un gasto o apuntarlo como ingreso"
+                : use.equals("coche") ? "Toca para apuntarlo · Coche"
                 : use.equals("ahorros") ? "Toca para apuntarlo · Ahorros" : "Toca para apuntarlo en Finanzas")
             .setContentIntent(OpenActivity.pending(c, it.t))
             .setAutoCancel(true)
