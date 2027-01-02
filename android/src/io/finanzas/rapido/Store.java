@@ -175,12 +175,4 @@ final class Store {
             write(items);
         }
     }
-
-    void remove(long t) {
-        synchronized (Store.class) {
-            List<Item> keep = new ArrayList<>();
-            for (Item it : items()) if (it.t != t) keep.add(it);
-            write(keep);
-        }
-    }
 }

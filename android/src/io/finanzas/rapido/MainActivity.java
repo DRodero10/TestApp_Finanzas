@@ -299,6 +299,12 @@ public class MainActivity extends Activity {
             return Links.json(store, store.pending()).toString();
         }
 
+        /** false si tiene permiso para leer los avisos pero Android no la ha conectado. */
+        @JavascriptInterface
+        public boolean listening() {
+            return !PaymentListener.broken(app);
+        }
+
         /** "ms,ms": ya apuntados o descartados en la página. */
         @JavascriptInterface
         public void paymentsDone(String list) {
@@ -432,7 +438,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PaymentListener.reconnect(this);
         if (web == null) return;
+        // Pasada la espera, la página mira si hay que avisar de que no se leen los avisos.
+        if (!PaymentListener.connected()) web.postDelayed(() -> {
+            if (loaded) js("window.onPaymentsChanged && window.onPaymentsChanged()");
+        }, PaymentListener.WAIT + 200);
         web.onResume();
         if (!loaded) return;
         // Primero los datos: puede que la ventanita del widget haya guardado algo.

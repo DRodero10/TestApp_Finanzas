@@ -14,6 +14,7 @@ public class QuickWidget extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+        PaymentListener.reconnect(c);
         for (int id : ids) update(c, m, id);
     }
 

@@ -8,7 +8,7 @@
 
 // Sube SCHEMA y añade un paso en migrate() cada vez que cambie la forma de los datos.
 const SCHEMA = 9;
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const MES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -879,6 +879,14 @@ function paysCard() {
   return n ? `<section class="card pays"><h2>Tienes ${n} ${n > 1 ? 'pagos' : 'pago'} por apuntar</h2><button class="primary" data-act="pays">Revisar</button></section>` : '';
 }
 
+/** La app de Android tiene permiso para leer los avisos, pero el móvil la ha cerrado y no lo está haciendo. */
+const deaf = () => native('listening') === false;
+function deafCard() {
+  ui.deaf = deaf();
+  return ui.deaf ? `<div class="note install"><b>No estoy leyendo tus avisos de pago</b><p>El móvil ha cerrado Finanzas y los pagos nuevos no se detectan.</p>
+    <button class="primary" data-act="alerts">Ver cómo arreglarlo</button></div>` : '';
+}
+
 /** Primer uso de la APK: sus datos son aparte de los del navegador, así que se explica cómo traerlos. */
 function importNote() {
   if (!window.Android || S.movements.length || S.car.movements.length || S.savings.movements.length) return '';
@@ -927,6 +935,7 @@ function viewMonth() {
     <div class="main"><div class="lbl">Te queda</div>${heroAmount(left)}<p class="sub">${phrase}</p></div>
   </header>
   ${flows(tI, tE)}
+  ${deafCard()}
   ${paysCard()}
   ${quickCard()}
   ${importNote()}
@@ -1370,7 +1379,7 @@ function paymentsDone(times) {
 
 /** La app de Android avisa al volver a ella o al llegar un pago: se actualiza la tarjeta sin perder lo escrito. */
 window.onPaymentsChanged = () => {
-  if (ui.form || ui.tab !== 'mes' || pop.done || pendingPays().length === ui.pays) return;
+  if (ui.form || ui.tab !== 'mes' || pop.done || pendingPays().length === ui.pays && (POP || deaf() === ui.deaf)) return;
   const q = $('#q'), focused = q && document.activeElement === q, y = scrollY;
   const text = q && q.value, from = q && q.selectionStart, to = q && q.selectionEnd;
   render();

@@ -112,6 +112,7 @@ actualizan solas.
 | `toast()`, `exit()` | Aviso nativo y salir de la app. |
 | `pendingPayments()` | Texto JSON `[[ms, céntimos, "comercio", cuenta], …]` con los pagos detectados sin apuntar. Céntimos negativos: dinero recibido (Bizum), y el texto dice de quién. `cuenta`: `normal`, `coche` o `ahorros` (ausente u otro valor: `normal`). |
 | `paymentsDone("ms,ms,…")` | Marca esos pagos como resueltos: apuntados, «No apuntar», ya revisados o no válidos. |
+| `listening()` | `false` si tiene permiso para leer los avisos pero Android no la ha conectado; Mes lo avisa (`deafCard()`). |
 | `openAlerts()` | Abre la pantalla nativa «Widget y avisos de pago» (Ajustes solo la muestra si existe). |
 | `dataChanged()` | Si la otra pantalla (app o ventanita) ha guardado datos que esta no ha leído. |
 | `popup()` | `true` en la ventanita del widget; se mira una vez, en `POP`. |
@@ -194,7 +195,10 @@ Forma actual (ver `defaults()` para el detalle):
 - **App de Android** (`android/`, paquete `io.finanzas.rapido`): la web, el widget y los avisos de pago (contrato en §4).
   No tiene permiso de Internet y no debe tenerlo. `PaymentListener` solo usa el texto de las apps elegidas; de las demás
   guarda solo el nombre del paquete. `Payment` interpreta el aviso, sea un pago o dinero que te manda otra persona (pruebas: `android/test.sh`). No se
-  detectan nóminas, devoluciones de comercios ni solicitudes de Bizum. La hora identifica cada
+  detectan nóminas, devoluciones de comercios ni solicitudes de Bizum. **El móvil puede cerrar la app** (Xiaomi lo hace al
+  limpiar recientes, al bloquear o por memoria) y sin «Inicio automático» no reconecta el lector: `PaymentListener` lo pide
+  al abrir la app, lo dice si no lo consigue y, al conectar, lee los avisos de la última semana que sigan en la barra. Por
+  eso «No apuntar» marca el pago como revisado en vez de borrarlo: borrado, volvería a salir. La hora identifica cada
   pago, así que reenviarlo no lo duplica. Un pago sigue pendiente hasta `paymentsDone`; lo que se deja sin elegir vuelve
   a salir. Se compila con `android/build.sh`; sube `versionCode` y firma siempre con la misma clave
   (`finanzas-rapido.keystore` y `signing.env`, que nunca se suben).
@@ -268,7 +272,10 @@ es Play Protect). Por cable sí. El propietario quiere conectar el móvil y que 
 6. **Avisos**: el permiso se conserva al actualizar. Si se ha perdido, solo para esta app:
    `adb shell cmd appops set io.finanzas.rapido ACCESS_RESTRICTED_SETTINGS allow` y
    `adb shell cmd notification allow_listener io.finanzas.rapido/io.finanzas.rapido.PaymentListener`.
-7. Al terminar, recuérdale que desactive las opciones de USB. No propongas desactivar Play Protect.
+7. **Si no detecta pagos**: `adb shell dumpsys activity exit-info io.finanzas.rapido` dice quién la cerró;
+   `adb shell cmd appops get io.finanzas.rapido 10008`, si Xiaomi le deja el inicio automático; y `dumpsys notification`, si
+   está en «Live notification listeners». No leas el contenido de sus notificaciones.
+8. Al terminar, recuérdale que desactive las opciones de USB. No propongas desactivar Play Protect.
 
 **Service worker**: estrategia de red primero con `cache: 'no-cache'`. Con conexión siempre llega la última
 versión; sin conexión se usa la copia guardada.

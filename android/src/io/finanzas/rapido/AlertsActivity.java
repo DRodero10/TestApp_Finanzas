@@ -53,7 +53,11 @@ public class AlertsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PaymentListener.reconnect(this);
         draw();
+        if (!PaymentListener.connected()) page.postDelayed(() -> {
+            if (!isDestroyed()) draw();
+        }, PaymentListener.WAIT + 200);
     }
 
     @Override
@@ -68,7 +72,7 @@ public class AlertsActivity extends Activity {
     private void draw() {
         final Store store = new Store(this);
         final NotificationManager nm = getSystemService(NotificationManager.class);
-        boolean reads = nm.isNotificationListenerAccessGranted(new ComponentName(this, PaymentListener.class));
+        boolean reads = PaymentListener.granted(this);
         page.removeAllViews();
         Button back = new Button(this, null, android.R.attr.borderlessButtonStyle);
         back.setAllCaps(false);
@@ -82,7 +86,12 @@ public class AlertsActivity extends Activity {
         text(page, "Finanzas no tiene acceso a Internet: todo se queda en este móvil.", 14, R.color.text2, false);
 
         LinearLayout c = card("Leer los avisos de pago");
-        if (reads) text(c, "Activado. Cuando pagues, te preguntará si quieres apuntarlo.", 14, R.color.text2, false);
+        if (reads && PaymentListener.broken(this)) {
+            text(c, "Ahora mismo no está leyendo", 16, R.color.text, true);
+            text(c, "Tiene permiso, pero el móvil la ha cerrado y no la deja volver a conectarse. Revisa los ajustes de aquí abajo y reinicia el móvil. "
+                + "No quites el permiso: puede que luego no te deje darlo otra vez.", 14, R.color.text2, false);
+        } else if (reads) text(c, PaymentListener.connected() ? "Activado. Cuando pagues, te preguntará si quieres apuntarlo." : "Conectando…",
+            14, R.color.text2, false);
         else {
             text(c, "Permite que «Finanzas» lea las notificaciones para detectar los pagos y los Bizum que recibes. Solo guarda la cantidad y el comercio o quién lo envía.",
                 14, R.color.text2, false);
@@ -93,6 +102,18 @@ public class AlertsActivity extends Activity {
                 button(c, "Información de la app", false, () ->
                         go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
             }
+        }
+
+        if (reads) {
+            boolean xiaomi = Build.MANUFACTURER.equalsIgnoreCase("Xiaomi");
+            c = card("Que el móvil no la cierre");
+            text(c, xiaomi ? "Xiaomi cierra las apps para ahorrar batería, y cerrada no detecta pagos. Activa «Inicio automático», pon la batería en "
+                + "«Sin restricciones» y ponle el candado en la pantalla de apps recientes."
+                : "Si el móvil la cierra para ahorrar batería, no detecta pagos. Pon su batería en «Sin restricciones».", 14, R.color.text2, false);
+            if (xiaomi) button(c, "Inicio automático", false, () -> go(new Intent().setClassName("com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity")));
+            button(c, "Batería", false, () ->
+                    go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
         }
 
         if (!nm.areNotificationsEnabled()) {
@@ -206,7 +227,7 @@ public class AlertsActivity extends Activity {
     private void go(Intent i) {
         try {
             startActivity(i);
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             startActivity(new Intent(Settings.ACTION_SETTINGS));
         }
     }
