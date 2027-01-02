@@ -8,12 +8,31 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Icon;
 
-/** Aviso «¿Apuntar 12,50 € en Mercadona?». */
+/** Avisos: «¿Apuntar 12,50 € en Mercadona?» y que el lector de pagos está parado. */
 final class Notices {
-    private static final String CHANNEL = "pagos";
+    private static final String CHANNEL = "pagos", CHANNEL_DOWN = "lector", TAG_DOWN = "lector";
 
     static int id(long t) {
         return (int) (t ^ (t >>> 32));
+    }
+
+    /** No se ha podido reconectar el lector: los pagos no se están detectando. */
+    static void listenerDown(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL_DOWN, "Problemas al detectar pagos", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(TAG_DOWN, 0, new Notification.Builder(c, CHANNEL_DOWN)
+            .setSmallIcon(R.drawable.ic_plus)
+            .setColor(c.getColor(R.color.accent))
+            .setContentTitle("No se están detectando tus pagos")
+            .setContentText("Toca para ver cómo arreglarlo")
+            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, AlertsActivity.class), PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build());
+    }
+
+    static void listenerOk(Context c) {
+        c.getSystemService(NotificationManager.class).cancel(TAG_DOWN, 0);
     }
 
     static void show(Context c, Store.Item it) {

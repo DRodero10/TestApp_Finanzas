@@ -14,6 +14,26 @@ import java.util.regex.Pattern;
 public class PaymentListener extends NotificationListenerService {
     private static final Pattern EUROS = Pattern.compile("(€|\\bEUR)\\s?\\d|\\d\\s?(€|EUR\\b)");
 
+    /** Si Android lo tiene conectado ahora mismo: tener el permiso no basta (ver ListenerCheck). */
+    static volatile boolean connected;
+
+    @Override
+    public void onListenerConnected() {
+        connected = true;
+        Notices.listenerOk(this);
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        connected = false;
+    }
+
+    @Override
+    public void onDestroy() {
+        connected = false;
+        super.onDestroy();
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();

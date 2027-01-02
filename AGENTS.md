@@ -198,6 +198,10 @@ Forma actual (ver `defaults()` para el detalle):
   pago, así que reenviarlo no lo duplica. Un pago sigue pendiente hasta `paymentsDone`; lo que se deja sin elegir vuelve
   a salir. Se compila con `android/build.sh`; sube `versionCode` y firma siempre con la misma clave
   (`finanzas-rapido.keystore` y `signing.env`, que nunca se suben).
+- **Lector parado**: HyperOS cierra la app y, sin «Inicio automático», `PaymentListener` puede quedarse sin conectar aunque
+  conserve el permiso. Por eso el permiso no basta: se mira `PaymentListener.connected`. `ListenerCheck` lo comprueba al
+  volver a la app, intenta reconectarlo apagando y encendiendo el componente (`requestRebind()` solo no sirve) y, si no
+  puede, lo avisa con una notificación y en «Widget y avisos de pago». Los pagos de ese rato no se recuperan.
 - **Apuntar rápido (habituales)**: `frequent()` no ofrece notas con «ahorro» o «ahorros»: son traspasos, no gastos.
 - **Varios bancos**: cada movimiento leído del banco o detectado es de una cuenta: `normal`, `coche` o `ahorros` (las
   dos últimas solo si existen la hucha o los ahorros; si no, `normal`). Al importar se pregunta «¿De qué cuenta son?» y

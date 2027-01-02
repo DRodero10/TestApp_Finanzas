@@ -432,6 +432,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ListenerCheck.run(this, null);
         if (web == null) return;
         web.onResume();
         if (!loaded) return;

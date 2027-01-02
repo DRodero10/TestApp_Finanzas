@@ -53,7 +53,7 @@ public class AlertsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        draw();
+        check();
     }
 
     @Override
@@ -65,10 +65,18 @@ public class AlertsActivity extends Activity {
         draw();
     }
 
+    /** Comprueba el lector y vuelve a pintar cuando se sabe si está en marcha. */
+    private void check() {
+        ListenerCheck.run(this, () -> {
+            if (!isDestroyed()) draw();
+        });
+        draw();
+    }
+
     private void draw() {
         final Store store = new Store(this);
         final NotificationManager nm = getSystemService(NotificationManager.class);
-        boolean reads = nm.isNotificationListenerAccessGranted(new ComponentName(this, PaymentListener.class));
+        boolean reads = ListenerCheck.allowed(this);
         page.removeAllViews();
         Button back = new Button(this, null, android.R.attr.borderlessButtonStyle);
         back.setAllCaps(false);
@@ -82,7 +90,17 @@ public class AlertsActivity extends Activity {
         text(page, "Finanzas no tiene acceso a Internet: todo se queda en este móvil.", 14, R.color.text2, false);
 
         LinearLayout c = card("Leer los avisos de pago");
-        if (reads) text(c, "Activado. Cuando pagues, te preguntará si quieres apuntarlo.", 14, R.color.text2, false);
+        if (reads && PaymentListener.connected) text(c, "Activado. Cuando pagues, te preguntará si quieres apuntarlo.", 14, R.color.text2, false);
+        else if (reads && ListenerCheck.running()) text(c, "Comprobando que funciona…", 14, R.color.text2, false);
+        else if (reads) {
+            text(c, "Tiene permiso, pero está parado: ahora no se detecta ningún pago. Suele pasar cuando el móvil cierra la app.",
+                14, R.color.text, false);
+            button(c, "Volver a intentarlo", true, this::check);
+            text(c, "Si sigue parado, quita el permiso y vuelve a darlo. En Xiaomi, activa también «Inicio automático» en la "
+                + "información de la app.", 13, R.color.text2, false);
+            button(c, "Quitar y dar permiso", false, () -> go(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+            button(c, "Información de la app", false, this::appInfo);
+        }
         else {
             text(c, "Permite que «Finanzas» lea las notificaciones para detectar los pagos y los Bizum que recibes. Solo guarda la cantidad y el comercio o quién lo envía.",
                 14, R.color.text2, false);
@@ -90,8 +108,7 @@ public class AlertsActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 33) {
                 text(c, "Si Android dice que es un «ajuste restringido»: abre la información de la app, pulsa ⋮ arriba, elige "
                     + "«Permitir ajustes restringidos» y vuelve a dar permiso.", 13, R.color.text2, false);
-                button(c, "Información de la app", false, () ->
-                        go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))));
+                button(c, "Información de la app", false, this::appInfo);
             }
         }
 
@@ -201,6 +218,10 @@ public class AlertsActivity extends Activity {
         } catch (PackageManager.NameNotFoundException e) {
             return pkg;
         }
+    }
+
+    private void appInfo() {
+        go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
     }
 
     private void go(Intent i) {
